@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pr-origin options</title>
+<style>
+  body {
+    max-width: 46rem;
+    margin: 2rem auto;
+    padding: 0 1rem;
+    font: 14px/1.5 system-ui, sans-serif;
+    color: #1f2328;
+  }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  .hint { font-weight: 400; color: #59636e; }
+  input[type="text"], input[type="password"], input[type="date"], select, textarea {
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 0.25rem;
+    padding: 0.35rem 0.5rem;
+    font: inherit;
+  }
+  button { margin-top: 1rem; padding: 0.35rem 0.9rem; font: inherit; }
+  #status { margin-left: 0.75rem; }
+  #status.error { color: #d1242f; }
+  table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+  th, td { padding: 0.25rem 0.5rem; border-bottom: 1px solid #d1d9e0; text-align: left; vertical-align: top; }
+  td.detail { color: #59636e; }
+</style>
+</head>
+<body>
+<h1>pr-origin options</h1>
+
+<h2>Label pull requests opened by AI agents</h2>
+<p>
+  When the audit log shows that a pull request was opened by an AI agent
+  driving the GitHub CLI, add a label to it on GitHub. Only pull requests
+  that the extension looks up while you browse GitHub are considered.
+</p>
+
+<form id="settings">
+  <label for="mode">Mode</label>
+  <select id="mode">
+    <option value="off">Off</option>
+    <option value="dry-run">Dry run: record what would be labeled, change nothing</option>
+    <option value="on">On: add the label on GitHub</option>
+  </select>
+
+  <label for="repos">Repositories
+    <span class="hint">one OWNER/REPO per line; others are never labeled</span></label>
+  <textarea id="repos" rows="3" placeholder="sympy/sympy"></textarea>
+
+  <label for="label">Label
+    <span class="hint">must already exist in each repository</span></label>
+  <input type="text" id="label">
+
+  <label for="since">Start date
+    <span class="hint">pull requests opened before this day (UTC) are never labeled</span></label>
+  <input type="date" id="since">
+
+  <label for="token">Token
+    <span class="hint" id="token-state"></span></label>
+  <input type="password" id="token" autocomplete="off"
+    placeholder="Leave empty to keep the stored token">
+  <p class="hint">
+    A fine-grained personal access token that can only access the
+    repositories above, with the "Pull requests" permission set to "Read and
+    write". Dry run mode works without one on public repositories. The token
+    is stored in this browser profile, unencrypted, and is only sent to
+    api.github.com.
+  </p>
+
+  <button type="submit">Save</button>
+  <button type="button" id="remove-token">Remove the stored token</button>
+  <span id="status" role="status"></span>
+</form>
+
+<h2>Activity</h2>
+<button type="button" id="clear-log">Clear</button>
+<table>
+  <thead>
+    <tr><th>Time</th><th>Pull request</th><th>Agent</th><th>Mode</th><th>Outcome</th></tr>
+  </thead>
+  <tbody id="log"></tbody>
+</table>
+
+<script src="labeler.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

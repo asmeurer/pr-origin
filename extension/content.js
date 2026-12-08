@@ -83,6 +83,13 @@ const readFromStorage = new Set();
 const pending = new Set();
 // Organizations whose audit log is not queried again on this page.
 const stoppedOrgs = new Set();
+// Pull requests opened by these kinds of clients are reported to the
+// background service worker. It adds a label to them on GitHub, if that is
+// turned on in the extension's options. See labeler.js.
+const REPORTED_KINDS = new Set(["agent"]);
+const PR_KEY_RE = /^pr:https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/;
+// The record keys that were reported on this page.
+const reported = new Set();
 
 class AuditLogError extends Error {
   constructor(kind, message) {
@@ -181,6 +188,26 @@ function summarize(entry) {
   };
 }
 
+// Report a pull request to labeler.js, once per page, if its audit log entry
+// is of one of the REPORTED_KINDS.
+function report(key, entry) {
+  const match = PR_KEY_RE.exec(key);
+  if (!match || reported.has(key)) {
+    return;
+  }
+  const summary = summarize(entry);
+  if (!REPORTED_KINDS.has(summary.kind)) {
+    return;
+  }
+  reported.add(key);
+  chrome.runtime.sendMessage({
+    type: "pr-origin-label",
+    repo: match[1],
+    number: Number(match[2]),
+    agent: summary.agent,
+  });
+}
+
 function parseEntries(doc) {
   const entries = [];
   for (const table of doc.querySelectorAll("table.entry-details-table")) {
@@ -268,6 +295,7 @@ async function remember(entries) {
     };
     records.set(key, record);
     items[key] = record;
+    report(key, record.entry);
   }
   await chrome.storage.local.set(items);
   schedule();
@@ -642,6 +670,10 @@ async function update() {
   const stale = new Map();
   for (const item of items) {
     render(item);
+    const record = records.get(item.key);
+    if (record?.entry !== undefined) {
+      report(item.key, record.entry);
+    }
     const org = item.repo.split("/")[0];
     if (isFresh(records.get(item.key)) || pending.has(item.key) || stoppedOrgs.has(org)) {
       continue;

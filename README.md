@@ -110,6 +110,43 @@ been looked up is labeled immediately. If GitHub asks you to confirm access to
 the audit log, the extension shows a notice with a link to the audit log page.
 Confirm access there, then reload the page.
 
+### Labeling pull requests opened by AI agents
+
+The extension can also add a label on GitHub to the pull requests that the
+audit log shows were opened by an AI agent driving the GitHub CLI, so that a
+bot without access to the audit log can act on them. This is off by default.
+To set it up, open the extension's options: click "Details" for pr-origin on
+`chrome://extensions`, then "Extension options".
+
+| Mode    | What it does                                                       |
+|---------|--------------------------------------------------------------------|
+| Off     | Nothing. No requests are made.                                     |
+| Dry run | Makes every check and records what it would label. Changes nothing. |
+| On      | Adds the label.                                                    |
+
+Only the repositories listed in the options are labeled, and only pull
+requests opened on or after the start date. The label must already exist in
+the repository. A pull request is skipped if it is closed or merged, or if
+the label was ever added to it or removed from it before, so a label that a
+maintainer removes is not added back. At most 25 labels are added in any 24
+hours. The options page lists everything that was labeled, skipped, or
+failed.
+
+Only the pull requests that the extension looks up while you browse GitHub
+are considered, which are the ones in the lists and pages that you open. It
+does not yet check for new pull requests on its own.
+
+Labels are added through the GitHub REST API with a token that you enter in
+the options. Use a [fine-grained personal access
+token](https://github.com/settings/personal-access-tokens) that can only
+access the repositories to label, with the "Pull requests" repository
+permission set to "Read and write" and no other permissions. Dry run mode
+works without a token on public repositories, within GitHub's limit of 60
+unauthenticated requests per hour. The token is kept in the extension's
+storage in the browser profile, which is not encrypted, and it is only sent
+to api.github.com. The browser's GitHub session is still only used to read
+the audit log.
+
 ## Classification
 
 | Kind      | Meaning                                                                 |
@@ -136,3 +173,8 @@ appends the agent name to its user agent.
 
 The tests use mocked audit log pages and a mocked browser and keychain. They
 do not contact GitHub or read any real cookies.
+
+The tests of the extension's labeling run under Node.js, with a mocked
+GitHub API:
+
+    node --test tests/test_labeler.js

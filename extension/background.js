@@ -1,16 +1,30 @@
 /*
- * Reload the extension when its files change on disk, and then reload the
- * open GitHub tabs so that they run the new content script. This only runs
- * when the extension is loaded unpacked, which is how it is installed.
+ * The background service worker. It adds labels on GitHub to the pull
+ * requests that the content script reports, which is done in labeler.js.
+ *
+ * It also reloads the extension when its files change on disk, and then
+ * reloads the open GitHub tabs so that they run the new content script. This
+ * only happens when the extension is loaded unpacked, which is how it is
+ * installed.
  */
 "use strict";
 
-const POLL_INTERVAL = 1000;
+importScripts("labeler.js");
+chrome.runtime.onMessage.addListener(handleMessage);
 
-// The files that the extension is made of, according to its manifest.
+const POLL_INTERVAL = 1000;
+// The files that the manifest does not name.
+const OTHER_FILES = ["labeler.js", "options.js"];
+
+// The files that the extension is made of.
 function watchedFiles() {
   const manifest = chrome.runtime.getManifest();
-  const files = new Set(["manifest.json", manifest.background.service_worker]);
+  const files = new Set([
+    "manifest.json", manifest.background.service_worker, ...OTHER_FILES,
+  ]);
+  if (manifest.options_ui) {
+    files.add(manifest.options_ui.page);
+  }
   for (const script of manifest.content_scripts) {
     for (const file of [...(script.js ?? []), ...(script.css ?? [])]) {
       files.add(file);

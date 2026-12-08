@@ -1,0 +1,279 @@
+/*
+ * Add a label on GitHub to the pull requests that the content script reports
+ * as opened by an AI agent. This runs in the background service worker.
+ *
+ * It is off unless it is turned on in the extension's options. In "dry-run"
+ * mode it makes every check and records what it would have done, but changes
+ * nothing on GitHub. In "on" mode it adds the label through the GitHub REST
+ * API, with a personal access token that is entered in the options.
+ *
+ * The audit log itself is only read by the content script, with the
+ * browser's GitHub session. The token is only used here, and only needs
+ * permission to write to the pull requests of the repositories that are
+ * labeled.
+ */
+"use strict";
+
+const API = "https://api.github.com";
+const SETTINGS_KEY = "labeling";
+const TOKEN_KEY = "labelingToken";
+const LOG_KEY = "labelingLog";
+const MODES = ["off", "dry-run", "on"];
+const DEFAULT_SETTINGS = {
+  mode: "off",
+  label: "opened-by-agent",
+  // "OWNER/REPO" names. Pull requests in other repositories are ignored.
+  repos: [],
+  // "YYYY-MM-DD". Pull requests opened before this day (UTC) are ignored.
+  since: "",
+};
+const LABEL_DAY = 24 * 60 * 60 * 1000;
+// A decision other than adding the label is made again after this long, in
+// case the pull request changed.
+const RECHECK = LABEL_DAY;
+// The most labels added in any 24 hours. This limits the damage if the
+// classification or the audit log page ever goes wrong.
+const MAX_LABELS_PER_DAY = 25;
+const MAX_LOG_ENTRIES = 300;
+const EVENTS_PER_PAGE = 100;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SINCE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// Decisions that are not kept, so that they are made again the next time the
+// pull request is reported.
+const RETRIED_OUTCOMES = new Set(["daily-cap"]);
+
+function decisionKey(repo, number) {
+  return `labeling:${repo}#${number}`;
+}
+
+async function loadSettings() {
+  const stored = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
+  return { ...DEFAULT_SETTINGS, ...stored };
+}
+
+function validateSettings(settings) {
+  if (!MODES.includes(settings.mode)) {
+    throw new Error(`Unknown labeling mode ${JSON.stringify(settings.mode)}.`);
+  }
+  if (!settings.label.trim()) {
+    throw new Error("The label name is empty.");
+  }
+  for (const repo of settings.repos) {
+    if (!REPO_RE.test(repo)) {
+      throw new Error(`${JSON.stringify(repo)} is not an OWNER/REPO name.`);
+    }
+  }
+  if (settings.since && (!SINCE_RE.test(settings.since) || Number.isNaN(Date.parse(settings.since)))) {
+    throw new Error(`${JSON.stringify(settings.since)} is not a YYYY-MM-DD date.`);
+  }
+  if (settings.mode !== "off" && !settings.since) {
+    throw new Error("A start date is required when labeling is not off.");
+  }
+}
+
+// Decisions are made again when any of these change.
+function fingerprint(settings) {
+  return JSON.stringify([settings.mode, settings.label, settings.since]);
+}
+
+function sameLabel(a, b) {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+async function request(token, method, path, body) {
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const options = { method, headers, credentials: "omit" };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  return fetch(`${API}${path}`, options);
+}
+
+async function requestJSON(token, method, path, body) {
+  const response = await request(token, method, path, body);
+  if (!response.ok) {
+    throw new Error(`GitHub returned HTTP ${response.status} for ${method} ${path}.`);
+  }
+  return response.json();
+}
+
+// Whether the label was ever added to or removed from the pull request. A
+// label that someone removed is not added again, and neither is one whose
+// consequences have already played out.
+async function hasLabelHistory(token, repo, number, label) {
+  for (let page = 1; ; page++) {
+    const events = await requestJSON(token, "GET",
+      `/repos/${repo}/issues/${number}/events?per_page=${EVENTS_PER_PAGE}&page=${page}`);
+    for (const event of events) {
+      if (["labeled", "unlabeled"].includes(event.event) && sameLabel(event.label.name, label)) {
+        return true;
+      }
+    }
+    if (events.length < EVENTS_PER_PAGE) {
+      return false;
+    }
+  }
+}
+
+// Adding a label that does not exist would create it, so require that it
+// was created in the repository first.
+async function requireLabel(token, repo, label) {
+  const path = `/repos/${repo}/labels/${encodeURIComponent(label)}`;
+  const response = await request(token, "GET", path);
+  if (response.status === 404) {
+    throw new Error(`${repo} has no label named ${JSON.stringify(label)}. Create it first.`);
+  }
+  if (!response.ok) {
+    throw new Error(`GitHub returned HTTP ${response.status} for GET ${path}.`);
+  }
+}
+
+async function labelsAddedSince(time) {
+  const log = (await chrome.storage.local.get(LOG_KEY))[LOG_KEY] ?? [];
+  return log.filter(entry => entry.outcome === "labeled" && entry.time >= time).length;
+}
+
+// Return what is done with a pull request, and do it. The outcomes are
+//
+//   labeled            the label was added
+//   would-label        the label would have been added, in dry-run mode
+//   not-a-pull-request the number is an issue
+//   closed             the pull request is closed or merged
+//   before-start-date  it was opened before the start date
+//   already-labeled    it has the label
+//   label-history      the label was added to it or removed from it before
+//   daily-cap          MAX_LABELS_PER_DAY labels were added in the last day
+async function decide(settings, token, repo, number) {
+  const issue = await requestJSON(token, "GET", `/repos/${repo}/issues/${number}`);
+  if (!issue.pull_request) {
+    return "not-a-pull-request";
+  }
+  if (issue.state !== "open") {
+    return "closed";
+  }
+  if (Date.parse(issue.created_at) < Date.parse(settings.since)) {
+    return "before-start-date";
+  }
+  if (issue.labels.some(label => sameLabel(label.name, settings.label))) {
+    return "already-labeled";
+  }
+  if (await hasLabelHistory(token, repo, number, settings.label)) {
+    return "label-history";
+  }
+  await requireLabel(token, repo, settings.label);
+  if (settings.mode === "dry-run") {
+    return "would-label";
+  }
+  if (await labelsAddedSince(Date.now() - LABEL_DAY) >= MAX_LABELS_PER_DAY) {
+    return "daily-cap";
+  }
+  await requestJSON(token, "POST", `/repos/${repo}/issues/${number}/labels`,
+    { labels: [settings.label] });
+  return "labeled";
+}
+
+async function log(entry) {
+  const stored = (await chrome.storage.local.get(LOG_KEY))[LOG_KEY] ?? [];
+  stored.push({ time: Date.now(), ...entry });
+  await chrome.storage.local.set({ [LOG_KEY]: stored.slice(-MAX_LOG_ENTRIES) });
+}
+
+function isSettled(decision, settings) {
+  if (decision === undefined) {
+    return false;
+  }
+  // A label is never added twice, whatever else changes.
+  if (decision.outcome === "labeled" && sameLabel(decision.label, settings.label)) {
+    return true;
+  }
+  return decision.fingerprint === fingerprint(settings) &&
+    Date.now() - decision.time < RECHECK;
+}
+
+// Decide what to do with one pull request that the content script reported.
+// candidate is {repo, number, agent}, where agent is the name of the agent
+// from the audit log, which is only used in the activity log.
+async function consider(candidate) {
+  const { repo, number } = candidate;
+  if (typeof repo !== "string" || !REPO_RE.test(repo) || !Number.isSafeInteger(number) || number <= 0) {
+    throw new Error(`Invalid pull request ${JSON.stringify(candidate)}.`);
+  }
+  const settings = await loadSettings();
+  validateSettings(settings);
+  if (settings.mode === "off" || !settings.repos.includes(repo)) {
+    return "ignored";
+  }
+  const key = decisionKey(repo, number);
+  const previous = (await chrome.storage.local.get(key))[key];
+  if (isSettled(previous, settings)) {
+    return previous.outcome;
+  }
+  const token = (await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY];
+  const entry = { repo, number, agent: String(candidate.agent ?? ""), mode: settings.mode };
+  let outcome;
+  try {
+    if (settings.mode === "on" && !token) {
+      throw new Error("Labeling is on, but no token is stored. Enter one in the options.");
+    }
+    outcome = await decide(settings, token, repo, number);
+  } catch (error) {
+    await log({ ...entry, outcome: "error", detail: String(error) });
+    throw error;
+  }
+  await log({ ...entry, outcome });
+  if (!RETRIED_OUTCOMES.has(outcome)) {
+    await chrome.storage.local.set({
+      [key]: {
+        outcome,
+        time: Date.now(),
+        label: settings.label,
+        fingerprint: fingerprint(settings),
+      },
+    });
+  }
+  return outcome;
+}
+
+// Pull requests are handled one at a time, so that the daily cap and the
+// stored decisions are never read while another one is being changed.
+let queue = Promise.resolve();
+
+function enqueue(candidate) {
+  const result = queue.then(() => consider(candidate));
+  // The queue continues after a failure. The failure itself is reported
+  // through the returned promise.
+  queue = result.catch(() => {});
+  return result;
+}
+
+// The listener for chrome.runtime.onMessage. Only background.js registers
+// it. The options page also loads this file, for its constants, and must not
+// handle the messages a second time.
+function handleMessage(message, sender, sendResponse) {
+  if (message?.type !== "pr-origin-label" || sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  enqueue({ repo: message.repo, number: message.number, agent: message.agent }).then(
+    outcome => sendResponse({ outcome }),
+    error => {
+      sendResponse({ error: String(error) });
+      throw error;
+    });
+  // Keep the message channel, and with it the service worker, open until
+  // the pull request has been handled.
+  return true;
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    DEFAULT_SETTINGS, LOG_KEY, MAX_LABELS_PER_DAY, SETTINGS_KEY, TOKEN_KEY,
+    consider, decisionKey, enqueue, handleMessage, validateSettings,
+  };
+}
