@@ -18,6 +18,10 @@ const API = "https://api.github.com";
 const SETTINGS_KEY = "labeling";
 const TOKEN_KEY = "labelingToken";
 const LOG_KEY = "labelingLog";
+// The times at which labels were added in the last day, for the daily cap.
+// This is kept apart from the activity log, which is trimmed and can be
+// cleared in the options.
+const TIMES_KEY = "labelingTimes";
 const MODES = ["off", "dry-run", "on"];
 const DEFAULT_SETTINGS = {
   mode: "off",
@@ -135,33 +139,34 @@ async function requireLabel(token, repo, label) {
   }
 }
 
-async function labelsAddedSince(time) {
-  const log = (await chrome.storage.local.get(LOG_KEY))[LOG_KEY] ?? [];
-  return log.filter(entry => entry.outcome === "labeled" && entry.time >= time).length;
+// The times at which labels were added in the last 24 hours.
+async function recentLabelTimes() {
+  const times = (await chrome.storage.local.get(TIMES_KEY))[TIMES_KEY] ?? [];
+  return times.filter(time => Date.now() - time < LABEL_DAY);
 }
 
 // Return what is done with a pull request, and do it. The outcomes are
 //
 //   labeled            the label was added
 //   would-label        the label would have been added, in dry-run mode
-//   not-a-pull-request the number is an issue
 //   closed             the pull request is closed or merged
 //   before-start-date  it was opened before the start date
 //   already-labeled    it has the label
 //   label-history      the label was added to it or removed from it before
 //   daily-cap          MAX_LABELS_PER_DAY labels were added in the last day
+//
+// Every request is one that the "Pull requests" permission of a fine-grained
+// token covers. The labels and events are requested as those of an issue,
+// because that is the only form the API has them in.
 async function decide(settings, token, repo, number) {
-  const issue = await requestJSON(token, "GET", `/repos/${repo}/issues/${number}`);
-  if (!issue.pull_request) {
-    return "not-a-pull-request";
-  }
-  if (issue.state !== "open") {
+  const pull = await requestJSON(token, "GET", `/repos/${repo}/pulls/${number}`);
+  if (pull.state !== "open") {
     return "closed";
   }
-  if (Date.parse(issue.created_at) < Date.parse(settings.since)) {
+  if (Date.parse(pull.created_at) < Date.parse(settings.since)) {
     return "before-start-date";
   }
-  if (issue.labels.some(label => sameLabel(label.name, settings.label))) {
+  if (pull.labels.some(label => sameLabel(label.name, settings.label))) {
     return "already-labeled";
   }
   if (await hasLabelHistory(token, repo, number, settings.label)) {
@@ -171,9 +176,13 @@ async function decide(settings, token, repo, number) {
   if (settings.mode === "dry-run") {
     return "would-label";
   }
-  if (await labelsAddedSince(Date.now() - LABEL_DAY) >= MAX_LABELS_PER_DAY) {
+  const times = await recentLabelTimes();
+  if (times.length >= MAX_LABELS_PER_DAY) {
     return "daily-cap";
   }
+  // The time is recorded first, so that a label can never be added without
+  // counting toward the cap.
+  await chrome.storage.local.set({ [TIMES_KEY]: [...times, Date.now()] });
   await requestJSON(token, "POST", `/repos/${repo}/issues/${number}/labels`,
     { labels: [settings.label] });
   return "labeled";
@@ -273,7 +282,7 @@ function handleMessage(message, sender, sendResponse) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    DEFAULT_SETTINGS, LOG_KEY, MAX_LABELS_PER_DAY, SETTINGS_KEY, TOKEN_KEY,
-    consider, decisionKey, enqueue, handleMessage, validateSettings,
+    DEFAULT_SETTINGS, LOG_KEY, MAX_LABELS_PER_DAY, SETTINGS_KEY, TIMES_KEY,
+    TOKEN_KEY, consider, decisionKey, enqueue, handleMessage, validateSettings,
   };
 }

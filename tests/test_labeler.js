@@ -37,8 +37,8 @@ function respond(status, body) {
 globalThis.fetch = async (url, options) => {
   const path = url.replace("https://api.github.com", "");
   requests.push({ method: options.method, path, options });
-  if (options.method === "GET" && path === "/repos/sympy/sympy/issues/7") {
-    return github.issue === null ? respond(404, {}) : respond(200, github.issue);
+  if (options.method === "GET" && path === "/repos/sympy/sympy/pulls/7") {
+    return github.pull === null ? respond(404, {}) : respond(200, github.pull);
   }
   if (options.method === "GET" && path.startsWith("/repos/sympy/sympy/issues/7/events?")) {
     const page = Number(new URL(url).searchParams.get("page"));
@@ -79,9 +79,7 @@ beforeEach(() => {
   storage = {};
   requests = [];
   github = {
-    issue: {
-      pull_request: {}, state: "open", created_at: "2026-12-05T10:00:00Z", labels: [],
-    },
+    pull: { state: "open", created_at: "2026-12-05T10:00:00Z", labels: [] },
     eventPages: [[]],
     labelExists: true,
     postStatus: 200,
@@ -173,28 +171,28 @@ test("refuses to turn on without a token", async () => {
 
 test("skips closed pull requests", async () => {
   configure({});
-  github.issue.state = "closed";
+  github.pull.state = "closed";
   assert.equal(await labeler.consider(CANDIDATE), "closed");
   assert.equal(posts().length, 0);
 });
 
-test("skips issues", async () => {
+test("fails for a number that is not a pull request", async () => {
   configure({});
-  delete github.issue.pull_request;
-  assert.equal(await labeler.consider(CANDIDATE), "not-a-pull-request");
+  github.pull = null;
+  await assert.rejects(labeler.consider(CANDIDATE), /HTTP 404 for GET \/repos\/sympy\/sympy\/pulls\/7/);
   assert.equal(posts().length, 0);
 });
 
 test("skips pull requests opened before the start date", async () => {
   configure({});
-  github.issue.created_at = "2026-11-30T23:59:59Z";
+  github.pull.created_at = "2026-11-30T23:59:59Z";
   assert.equal(await labeler.consider(CANDIDATE), "before-start-date");
   assert.equal(posts().length, 0);
 });
 
 test("skips pull requests that already have the label", async () => {
   configure({});
-  github.issue.labels = [{ name: "Opened-By-Agent" }];
+  github.pull.labels = [{ name: "Opened-By-Agent" }];
   assert.equal(await labeler.consider(CANDIDATE), "already-labeled");
   assert.equal(posts().length, 0);
 });
@@ -228,15 +226,46 @@ test("requires the label to exist in the repository", async () => {
 test("stops at the daily cap, and tries again later", async () => {
   configure({});
   const now = Date.now();
-  storage[labeler.LOG_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
-    () => ({ time: now - 60 * 1000, outcome: "labeled" }));
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
+    () => now - 60 * 1000);
   assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
   assert.equal(posts().length, 0);
   // Once the earlier labels are more than a day old, the label is added.
-  for (const entry of storage[labeler.LOG_KEY]) {
-    entry.time = now - 25 * 60 * 60 * 1000;
-  }
+  storage[labeler.TIMES_KEY] = storage[labeler.TIMES_KEY].map(() => now - 25 * 60 * 60 * 1000);
   assert.equal(await labeler.consider(CANDIDATE), "labeled");
+  assert.equal(storage[labeler.TIMES_KEY].length, 1);
+});
+
+test("the daily cap counts the labels that were added", async () => {
+  configure({});
+  for (let added = 0; added < labeler.MAX_LABELS_PER_DAY; added++) {
+    delete storage[labeler.decisionKey("sympy/sympy", 7)];
+    assert.equal(await labeler.consider(CANDIDATE), "labeled");
+  }
+  delete storage[labeler.decisionKey("sympy/sympy", 7)];
+  assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
+  assert.equal(posts().length, labeler.MAX_LABELS_PER_DAY);
+});
+
+test("the daily cap survives the activity log being trimmed or cleared", async () => {
+  configure({});
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
+    () => Date.now() - 60 * 1000);
+  // Each report while the cap is reached adds an entry to the activity log.
+  for (let report = 0; report < 310; report++) {
+    assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
+  }
+  assert.equal(storage[labeler.LOG_KEY].length, 300);
+  delete storage[labeler.LOG_KEY];
+  assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
+  assert.equal(posts().length, 0);
+});
+
+test("a failed request still counts toward the daily cap", async () => {
+  configure({});
+  github.postStatus = 500;
+  await assert.rejects(labeler.consider(CANDIDATE), /HTTP 500 for POST/);
+  assert.equal(storage[labeler.TIMES_KEY].length, 1);
 });
 
 test("reports API failures", async () => {

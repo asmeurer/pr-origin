@@ -8,7 +8,6 @@
 const OUTCOME_TEXT = {
   labeled: "Added the label",
   "would-label": "Would add the label",
-  "not-a-pull-request": "Skipped: not a pull request",
   closed: "Skipped: closed or merged",
   "before-start-date": "Skipped: opened before the start date",
   "already-labeled": "Skipped: already has the label",
