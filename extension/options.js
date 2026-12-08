@@ -110,6 +110,9 @@ form.addEventListener("submit", async event => {
   const token = fields.token.value.trim();
   try {
     validateSettings(settings);
+    if (settings.mode !== "off" && !settings.repos.length) {
+      throw new Error("List at least one repository, or set the mode to off.");
+    }
     if (settings.mode === "on" && !token && !(await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY]) {
       throw new Error("A token is required to turn labeling on.");
     }
@@ -148,6 +151,10 @@ document.getElementById("poll-now").addEventListener("click", async () => {
   const stored = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
   if ((stored?.mode ?? "off") === "off") {
     pollStatus.textContent = "Labeling is off, so there is nothing to check.";
+    return;
+  }
+  if (!stored.repos?.length) {
+    pollStatus.textContent = "No repositories are listed, so there is nothing to check.";
     return;
   }
   pollStatus.textContent = "Checking…";
