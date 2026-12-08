@@ -33,9 +33,12 @@ const POLL_MINUTES = 10;
 //   reported     the number of them that were passed to labeler.js
 //   error        null, or {kind, message} if the last check failed
 const POLL_KEY = "labelingPoll";
-// Events can appear in the audit log some time after they happen, so each
-// check reads this much of the time before the previous one again.
-const POLL_OVERLAP = 5 * 60 * 1000;
+// Events can appear in the audit log some time after they happen, and how
+// long that can take is not known. So each check reads this much of the time
+// before the previous one again. An event that appears later than this is
+// missed. Reading a pull request again costs nothing, because labeler.js
+// keeps its decision about it for a day.
+const POLL_OVERLAP = 6 * 60 * 60 * 1000;
 // The most pages of results (25 entries each) read in one check.
 const POLL_MAX_PAGES = 200;
 // The time between requests for pages of results, in milliseconds.
