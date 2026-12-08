@@ -132,9 +132,19 @@ maintainer removes is not added back. At most 25 labels are added in any 24
 hours. The options page lists everything that was labeled, skipped, or
 failed.
 
-Only the pull requests that the extension looks up while you browse GitHub
-are considered, which are the ones in the lists and pages that you open. It
-does not yet check for new pull requests on its own.
+While labeling is not off, the extension checks the audit log for new pull
+requests every 10 minutes, whether or not a GitHub page is open. It reads
+every pull request that was opened since its last check, so it does not
+matter how many there were, whether they are still on the first page of the
+pull request list, or how long Chrome was closed. The pull requests in the
+lists and pages that you open are also considered right away.
+
+For this, Chrome has to be running and signed in to GitHub as an owner of
+the organization. When a check fails, the extension's toolbar button shows a
+red "!", and the options page says why. The usual reason is that GitHub asks
+you to confirm access to the audit log again. Clicking the toolbar button
+opens the options page, which has a link to the audit log and a "Check now"
+button.
 
 Labels are added through the GitHub REST API with a token that you enter in
 the options. Use a [fine-grained personal access
@@ -142,7 +152,7 @@ token](https://github.com/settings/personal-access-tokens) that can only
 access the repositories to label, with the "Pull requests" repository
 permission set to "Read and write" and no other permissions. Dry run mode
 works without a token on public repositories, within GitHub's limit of 60
-unauthenticated requests per hour. The token is kept in the extension's
+unauthenticated requests per hour, which is about 20 pull requests. The token is kept in the extension's
 storage in the browser profile, which is not encrypted, and it is only sent
 to api.github.com. The browser's GitHub session is still only used to read
 the audit log.
@@ -175,6 +185,6 @@ The tests use mocked audit log pages and a mocked browser and keychain. They
 do not contact GitHub or read any real cookies.
 
 The tests of the extension's labeling run under Node.js, with a mocked
-GitHub API:
+GitHub API and audit log:
 
-    node --test tests/test_labeler.js
+    node --test tests/test_labeler.js tests/test_poller.js

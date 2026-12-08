@@ -1,12 +1,15 @@
 {
   "manifest_version": 3,
   "name": "pr-origin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Label GitHub pull requests, reviews, and review comments with the client that created them, read from the organization audit log.",
-  "permissions": ["storage"],
+  "permissions": ["alarms", "offscreen", "storage"],
   "host_permissions": ["https://github.com/*", "https://api.github.com/repos/*"],
   "background": {
     "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "pr-origin"
   },
   "options_ui": {
     "page": "options.html",
@@ -15,7 +18,7 @@
   "content_scripts": [
     {
       "matches": ["https://github.com/*"],
-      "js": ["content.js"],
+      "js": ["auditlog.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

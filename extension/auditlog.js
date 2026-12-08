@@ -1,0 +1,216 @@
+/*
+ * Reading and classifying the organization audit log. This is shared by the
+ * content script, which looks up the items on the GitHub pages that are
+ * open, and by the background polling, which looks for new pull requests on
+ * its own. See content.js and poller.js.
+ *
+ * The audit log results page is fetched with the browser's own GitHub
+ * session, so this only works in organizations that the logged in user is an
+ * owner of. The endpoint is undocumented and may change.
+ */
+"use strict";
+
+const GITHUB = "https://github.com";
+const AGENT_RE = /\bAgent\/(\S+)/;
+const GITHUB_CLI_OAUTH_APP_ID = "1157143";
+// The GitHub Mobile apps use the API with tokens for their own OAuth apps.
+const GITHUB_MOBILE_OAUTH_APPS = {
+  1079828: "GitHub Mobile for iOS",
+  1119845: "GitHub Mobile for Android",
+};
+const RESULTS_MARKER = "Filter audit logs";
+const PR_URL_RE = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/;
+
+// The kinds of items that get labels, and the audit log events that they
+// are looked up in.
+const ITEM_TYPES = {
+  pr: {
+    action: "pull_request.create",
+    id: entry => entry.pull_request_url,
+    verb: "Opened",
+  },
+  review: {
+    action: "pull_request_review.submit",
+    id: entry => entry.review_id,
+    verb: "Submitted",
+  },
+  comment: {
+    action: "pull_request_review_comment.create",
+    id: entry => entry.comment_id,
+    verb: "Posted",
+  },
+};
+
+// The fields of an audit log entry that classify() and describeAuth() use.
+const ENTRY_FIELDS = [
+  "actor_is_bot",
+  "oauth_application_id",
+  "programmatic_access_type",
+  "user_agent",
+];
+
+class AuditLogError extends Error {
+  constructor(kind, message) {
+    super(message);
+    this.name = "AuditLogError";
+    this.kind = kind;
+  }
+}
+
+function recordKey(type, id) {
+  return `${type}:${id}`;
+}
+
+function entryKey(entry) {
+  for (const [type, { action, id }] of Object.entries(ITEM_TYPES)) {
+    if (entry.action === action && id(entry)) {
+      return recordKey(type, id(entry));
+    }
+  }
+  return null;
+}
+
+// What is stored about an audit log entry, under its entryKey().
+function recordFor(entry) {
+  return {
+    entry: Object.fromEntries(ENTRY_FIELDS.map(field => [field, entry[field] ?? null])),
+  };
+}
+
+function prNumber(url) {
+  return Number(PR_URL_RE.exec(url ?? "")?.[2]);
+}
+
+function isoTime(milliseconds) {
+  return new Date(milliseconds).toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+// Return [kind, description] for an audit log entry. kind is one of
+// "browser", "mobile", "gh-cli", "agent", "api", or "bot". Everything except
+// "browser" and "mobile", which are a person using GitHub's website or
+// mobile app, was created through the API.
+function classify(entry) {
+  const userAgent = entry.user_agent || "";
+  const accessType = entry.programmatic_access_type;
+  if (entry.actor_is_bot === "true") {
+    return ["bot", "bot account"];
+  }
+  const agent = AGENT_RE.exec(userAgent);
+  if (agent) {
+    return ["agent", `AI agent "${agent[1]}" driving the GitHub CLI`];
+  }
+  if (userAgent.startsWith("GitHub CLI")) {
+    return ["gh-cli", "GitHub CLI"];
+  }
+  const appId = entry.oauth_application_id;
+  if (Object.hasOwn(GITHUB_MOBILE_OAUTH_APPS, appId)) {
+    return ["mobile", GITHUB_MOBILE_OAUTH_APPS[appId]];
+  }
+  if (accessType) {
+    return ["api", `API client, ${accessType}`];
+  }
+  if (!userAgent.startsWith("Mozilla/")) {
+    return ["api", "API client"];
+  }
+  return ["browser", "browser"];
+}
+
+function describeAuth(entry) {
+  const accessType = entry.programmatic_access_type;
+  if (!accessType) {
+    return "browser session";
+  }
+  const appId = entry.oauth_application_id;
+  if (appId == null) {
+    return accessType;
+  }
+  if (appId === GITHUB_CLI_OAUTH_APP_ID) {
+    return `${accessType} (GitHub CLI OAuth app)`;
+  }
+  if (Object.hasOwn(GITHUB_MOBILE_OAUTH_APPS, appId)) {
+    return `${accessType} (${GITHUB_MOBILE_OAUTH_APPS[appId]} OAuth app)`;
+  }
+  return `${accessType} (OAuth app ${appId})`;
+}
+
+function summarize(entry) {
+  const [kind, description] = classify(entry);
+  return {
+    kind,
+    description,
+    agent: AGENT_RE.exec(entry.user_agent || "")?.[1] ?? null,
+    auth: describeAuth(entry),
+    userAgent: entry.user_agent,
+  };
+}
+
+// Pull requests opened by these kinds of clients are reported to the
+// background service worker. It adds a label to them on GitHub, if that is
+// turned on in the extension's options. See labeler.js.
+const REPORTED_KINDS = new Set(["agent"]);
+const PR_KEY_RE = /^pr:https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/;
+
+function parseEntries(doc) {
+  const entries = [];
+  for (const table of doc.querySelectorAll("table.entry-details-table")) {
+    const entry = {};
+    for (const row of table.querySelectorAll("tr")) {
+      const header = row.querySelector("th");
+      const cell = row.querySelector("td");
+      if (!header || !cell) {
+        continue;
+      }
+      let value = cell.textContent.trim();
+      if (value === "nil" && cell.querySelector("em")) {
+        value = null;
+      }
+      entry[header.textContent.trim()] = value;
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
+async function fetchPage(org, query, after) {
+  const params = new URLSearchParams({ q: query });
+  if (after) {
+    params.set("after", after);
+  }
+  const url = `${GITHUB}/organizations/${org}/settings/audit-log/results?${params}`;
+  const response = await fetch(url, { credentials: "include", redirect: "manual" });
+  if (response.status === 404) {
+    throw new AuditLogError("no-access", `You are not an owner of ${org}.`);
+  }
+  if (response.type === "opaqueredirect") {
+    throw new AuditLogError("reauth",
+      `GitHub redirected the ${org} audit log request. Open the audit log ` +
+      "and sign in or confirm access if asked.");
+  }
+  if (response.status !== 200) {
+    throw new AuditLogError("http",
+      `GitHub returned HTTP ${response.status} for the ${org} audit log.`);
+  }
+  const text = await response.text();
+  const doc = new DOMParser().parseFromString(text, "text/html");
+  const entries = parseEntries(doc);
+  if (!entries.length && !text.includes(RESULTS_MARKER)) {
+    throw new AuditLogError("reauth",
+      `GitHub returned a page that does not look like ${org} audit log ` +
+      "results. Open the audit log and confirm access if asked. The audit " +
+      "log page layout may also have changed.");
+  }
+  let older = null;
+  for (const link of doc.querySelectorAll(".pagination a[href]")) {
+    if (link.textContent.trim() === "Older") {
+      older = new URL(link.getAttribute("href"), GITHUB).searchParams.get("after");
+    }
+  }
+  return { entries, older };
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    AuditLogError, ENTRY_FIELDS, PR_URL_RE, REPORTED_KINDS, classify,
+    entryKey, isoTime, prNumber, recordFor, recordKey, summarize,
+  };
+}

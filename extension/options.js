@@ -1,7 +1,8 @@
 /*
  * The options page. It edits the settings that labeler.js reads, and shows
- * the record of what labeler.js did. labeler.js is loaded before this file,
- * so its constants and validateSettings() are available here.
+ * the record of what labeler.js and poller.js did. Those files are loaded
+ * before this one, so their constants and validateSettings() are available
+ * here.
  */
 "use strict";
 
@@ -68,6 +69,36 @@ async function showLog() {
   }
 }
 
+async function showPolling() {
+  const statuses = (await chrome.storage.local.get(POLL_KEY))[POLL_KEY] ?? {};
+  const items = [];
+  for (const [repo, status] of Object.entries(statuses)) {
+    const item = document.createElement("li");
+    const when = new Date(status.checked).toLocaleString();
+    if (status.error) {
+      item.className = "error";
+      item.append(`${repo}: the check at ${when} failed. ${status.error.message} `);
+      if (status.error.kind === "reauth") {
+        const link = document.createElement("a");
+        link.href = `https://github.com/organizations/${repo.split("/")[0]}/settings/audit-log`;
+        link.target = "_blank";
+        link.textContent = "Open the audit log";
+        item.append(link);
+      }
+    } else {
+      item.append(`${repo}: checked at ${when}. Read ${status.seen} audit log ` +
+        `entries, ${status.reported} of them for pull requests opened by an agent.`);
+    }
+    items.push(item);
+  }
+  if (!items.length) {
+    const item = document.createElement("li");
+    item.append("No checks have been made.");
+    items.push(item);
+  }
+  document.getElementById("polling").replaceChildren(...items);
+}
+
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const settings = {
@@ -111,11 +142,30 @@ document.getElementById("clear-log").addEventListener("click", async () => {
   await chrome.storage.local.remove(LOG_KEY);
 });
 
+document.getElementById("poll-now").addEventListener("click", async () => {
+  const pollStatus = document.getElementById("poll-status");
+  pollStatus.className = "";
+  const stored = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
+  if ((stored?.mode ?? "off") === "off") {
+    pollStatus.textContent = "Labeling is off, so there is nothing to check.";
+    return;
+  }
+  pollStatus.textContent = "Checking…";
+  const response = await chrome.runtime.sendMessage({ type: "pr-origin-poll" });
+  pollStatus.className = response.error ? "error" : "";
+  pollStatus.textContent = response.error ? "The check failed." : "Checked.";
+});
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && LOG_KEY in changes) {
     showLog();
   }
+  if (area === "local" && POLL_KEY in changes) {
+    showPolling();
+  }
 });
 
+document.getElementById("poll-minutes").textContent = POLL_MINUTES;
 showSettings();
+showPolling();
 showLog();

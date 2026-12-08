@@ -23,8 +23,8 @@
     font: inherit;
   }
   button { margin-top: 1rem; padding: 0.35rem 0.9rem; font: inherit; }
-  #status { margin-left: 0.75rem; }
-  #status.error { color: #d1242f; }
+  #status, #poll-status { margin-left: 0.75rem; }
+  #status.error, #poll-status.error, li.error { color: #d1242f; }
   table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
   th, td { padding: 0.25rem 0.5rem; border-bottom: 1px solid #d1d9e0; text-align: left; vertical-align: top; }
   td.detail { color: #59636e; }
@@ -36,8 +36,10 @@
 <h2>Label pull requests opened by AI agents</h2>
 <p>
   When the audit log shows that a pull request was opened by an AI agent
-  driving the GitHub CLI, add a label to it on GitHub. Only pull requests
-  that the extension looks up while you browse GitHub are considered.
+  driving the GitHub CLI, add a label to it on GitHub. While this is not off,
+  the extension checks the audit log for new pull requests every
+  <span id="poll-minutes"></span> minutes, as long as Chrome is running and
+  signed in to GitHub as an owner of the organization.
 </p>
 
 <form id="settings">
@@ -77,6 +79,11 @@
   <span id="status" role="status"></span>
 </form>
 
+<h2>Checks for new pull requests</h2>
+<ul id="polling"></ul>
+<button type="button" id="poll-now">Check now</button>
+<span id="poll-status" role="status"></span>
+
 <h2>Activity</h2>
 <button type="button" id="clear-log">Clear</button>
 <table>
@@ -87,6 +94,7 @@
 </table>
 
 <script src="labeler.js"></script>
+<script src="poller.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

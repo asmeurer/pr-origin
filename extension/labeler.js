@@ -283,6 +283,7 @@ function handleMessage(message, sender, sendResponse) {
 if (typeof module !== "undefined") {
   module.exports = {
     DEFAULT_SETTINGS, LOG_KEY, MAX_LABELS_PER_DAY, SETTINGS_KEY, TIMES_KEY,
-    TOKEN_KEY, consider, decisionKey, enqueue, handleMessage, validateSettings,
+    TOKEN_KEY, consider, decisionKey, enqueue, fingerprint, handleMessage,
+    loadSettings, recentLabelTimes, validateSettings,
   };
 }

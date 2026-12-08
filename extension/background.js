@@ -1,6 +1,7 @@
 /*
  * The background service worker. It adds labels on GitHub to the pull
- * requests that the content script reports, which is done in labeler.js.
+ * requests that the content script reports, which is done in labeler.js,
+ * and looks for new pull requests on a timer, which is done in poller.js.
  *
  * It also reloads the extension when its files change on disk, and then
  * reloads the open GitHub tabs so that they run the new content script. This
@@ -9,12 +10,16 @@
  */
 "use strict";
 
-importScripts("labeler.js");
+importScripts("auditlog.js", "labeler.js", "poller.js");
 chrome.runtime.onMessage.addListener(handleMessage);
+chrome.runtime.onMessage.addListener(handlePollMessage);
+chrome.alarms.onAlarm.addListener(handleAlarm);
+chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
+schedulePolling();
 
 const POLL_INTERVAL = 1000;
 // The files that the manifest does not name.
-const OTHER_FILES = ["labeler.js", "options.js"];
+const OTHER_FILES = ["labeler.js", "poller.js", "options.js", "offscreen.html", "offscreen.js"];
 
 // The files that the extension is made of.
 function watchedFiles() {
