@@ -4,9 +4,9 @@
  * and looks for new pull requests on a timer, which is done in poller.js.
  *
  * It also reloads the extension when its files change on disk, and then
- * reloads the open GitHub tabs so that they run the new content script. This
- * only happens when the extension is loaded unpacked, which is how it is
- * installed.
+ * reloads the GitHub tab that is showing in each window, so that it runs the
+ * new content script. This only happens when the extension is loaded
+ * unpacked, which is how it is installed.
  */
 "use strict";
 
@@ -75,7 +75,9 @@ async function reloadTabs() {
     return;
   }
   await chrome.storage.local.remove("reloadTabs");
-  for (const tab of await chrome.tabs.query({ url: "https://github.com/*" })) {
+  // Only the tabs that are showing. Reloading every GitHub tab also loads
+  // the ones that the browser has put to sleep, which can be hundreds.
+  for (const tab of await chrome.tabs.query({ url: "https://github.com/*", active: true })) {
     await chrome.tabs.reload(tab.id);
   }
 }

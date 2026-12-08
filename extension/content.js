@@ -462,6 +462,13 @@ function showNotice(org, message) {
 }
 
 async function update() {
+  if (!chrome.runtime?.id) {
+    // The extension was reloaded or removed, and this script was left
+    // behind in the page. It can no longer use the extension's storage, so
+    // it stops. The page gets the new script when it is next loaded.
+    observer.disconnect();
+    return;
+  }
   const items = [...listRows(), ...pageItems()];
   const unread = [...new Set(items.map(item => item.key))]
     .filter(key => !readFromStorage.has(key));
@@ -510,7 +517,8 @@ function schedule() {
 
 // GitHub swaps page content without full page loads, and Turbo replaces the
 // body element itself, so watch the whole document.
-new MutationObserver(schedule).observe(document.documentElement, {
+const observer = new MutationObserver(schedule);
+observer.observe(document.documentElement, {
   childList: true,
   subtree: true,
 });
