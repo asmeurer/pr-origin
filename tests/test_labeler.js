@@ -17,7 +17,7 @@ let storedToken;
 let requests;
 // What the fake GitHub API says about the pull request. Its onRequest, if
 // set, is called with the method and path of each request before it is
-// answered.
+// answered, and its onStore with the items of each write to the storage.
 let github;
 
 globalThis.loadToken = async () => storedToken;
@@ -30,6 +30,7 @@ globalThis.chrome = {
         return key in storage ? { [key]: structuredClone(storage[key]) } : {};
       },
       async set(items) {
+        github.onStore?.(items);
         Object.assign(storage, structuredClone(items));
       },
     },
@@ -153,12 +154,27 @@ test("does not add the label if labeling is turned off while it is checking", as
   };
   assert.equal(await labeler.consider(CANDIDATE), "settings-changed");
   assert.equal(posts().length, 0);
-  assert.equal(labeler.TIMES_KEY in storage, false);
+  // And it does not count toward the daily cap.
+  assert.deepEqual(await labeler.recentLabelTimes(), []);
   // It is not a decision, so the pull request is handled when labeling is
   // turned on again.
   github.onRequest = null;
   configure({});
   assert.equal(await labeler.consider(CANDIDATE), "labeled");
+});
+
+test("does not add the label if labeling is turned off just before it is added", async () => {
+  configure({});
+  // The write that counts the label toward the daily cap is the last thing
+  // that waits before the label is added.
+  github.onStore = items => {
+    if (items[labeler.TIMES_KEY]?.length) {
+      configure({ mode: "off" });
+    }
+  };
+  assert.equal(await labeler.consider(CANDIDATE), "settings-changed");
+  assert.equal(posts().length, 0);
+  assert.deepEqual(await labeler.recentLabelTimes(), []);
 });
 
 test("does not add the label if the repository is removed while it is checking", async () => {

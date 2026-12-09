@@ -191,15 +191,18 @@ async function decide(settings, token, repo, number) {
   if (times.length >= MAX_LABELS_PER_DAY) {
     return "daily-cap";
   }
-  // The requests above take a while. If labeling was turned off or changed
-  // in the options in the meantime, the label must not be added anymore.
-  const current = await loadSettings();
-  if (fingerprint(current) !== fingerprint(settings) || !configuredRepo(current, repo)) {
-    return "settings-changed";
-  }
   // The time is recorded first, so that a label can never be added without
   // counting toward the cap.
   await chrome.storage.local.set({ [TIMES_KEY]: [...times, Date.now()] });
+  // Everything above takes a while. If labeling was turned off or changed
+  // in the options in the meantime, the label must not be added anymore.
+  // The settings are read last, and nothing waits between reading them and
+  // sending the request, so that no change can come between the two.
+  const current = await loadSettings();
+  if (fingerprint(current) !== fingerprint(settings) || !configuredRepo(current, repo)) {
+    await chrome.storage.local.set({ [TIMES_KEY]: times });
+    return "settings-changed";
+  }
   await requestJSON(token, "POST", `/repos/${repo}/issues/${number}/labels`,
     { labels: [settings.label] });
   return "labeled";

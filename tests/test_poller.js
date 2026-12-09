@@ -40,6 +40,8 @@ let badge;
 let alarms;
 // The API requests that labeler.js made.
 let requests;
+// Called with the path of each API request, if set.
+let onRequest;
 
 function entry(number, userAgent, repo = "sympy/sympy") {
   return {
@@ -114,6 +116,7 @@ globalThis.loadToken = async () => storedToken;
 globalThis.fetch = async (url, options) => {
   const path = url.replace("https://api.github.com", "");
   requests.push({ method: options.method, path });
+  onRequest?.(path);
   let body = {};
   if (/\/pulls\/\d+$/.test(path)) {
     body = { state: "open", created_at: new Date().toISOString(), labels: [] };
@@ -147,6 +150,8 @@ beforeEach(() => {
   storage = {};
   storedToken = null;
   onStore = null;
+  onRequest = null;
+  poller.setPollMaxPages(200);
   searches = [];
   auditPages = [[]];
   auditFor = null;
@@ -281,8 +286,10 @@ test("does not move on while the daily cap holds pull requests back", async () =
   // It stops at the first pull request that the cap held back.
   assert.deepEqual(outcomes(), ["12 labeled", "13 daily-cap"]);
   assert.equal(status().through, null);
-  assert.equal(status().capped, true);
+  assert.equal(status().stopped, "daily-cap");
   assert.equal(status().error, null);
+  // What it read is still stored for the content script.
+  assert.equal(Object.keys(storage).filter(key => key.startsWith("pr:")).length, 3);
   // Once the cap allows it, the rest are labeled.
   storage[labeler.TIMES_KEY] = [];
   searches = [];
@@ -429,15 +436,81 @@ test("a failure in a later range keeps the ranges before it", async () => {
   assert.equal(status().error, null);
 });
 
-test("a range that has too many pages fails without losing earlier ranges", async () => {
+// The start and end of the time that an audit log search is for.
+function searchRange(query) {
+  const [from, to] = query.split("created:")[1].replace(">=", "").split("..");
+  return [Date.parse(from), to === undefined ? Date.now() : Date.parse(to)];
+}
+
+test("reads a range that has too many pages in smaller ranges", async () => {
+  configure({ since: daysAgo(6) });
+  const start = Date.parse(daysAgo(6));
+  poller.setPollMaxPages(2);
+  // Any search for more than two days has too many pages. The pull requests
+  // are in the first and the fourth day.
+  auditFor = query => {
+    const [from, to] = searchRange(query);
+    if (to - from > 2 * DAY) {
+      return [[], [], []];
+    }
+    return [[
+      ...(from <= start + 3.5 * DAY && start + 3.5 * DAY < to ? [entry(13, AGENT)] : []),
+      ...(from <= start + 0.5 * DAY && start + 0.5 * DAY < to ? [entry(12, AGENT)] : []),
+    ]];
+  };
+  await poller.poll();
+  assert.deepEqual(outcomes(), ["12 would-label", "13 would-label"]);
+  assert.equal(status().error, null);
+  assert.ok(status().through > start + 6 * DAY);
+});
+
+test("fails when even the smallest range has too many pages, and keeps its place", async () => {
   configure({ since: daysAgo(10) });
   const start = Date.parse(daysAgo(10));
-  // The second range never runs out of pages.
-  auditFor = query => query.includes("created:>=")
-    ? Array.from({ length: 1000 }, () => [])
-    : [[]];
-  await assert.rejects(poller.poll(), /more than 200 pages/);
+  poller.setPollMaxPages(2);
+  // Everything after the first week has too many pages.
+  auditFor = query => searchRange(query)[1] > start + poller.POLL_RANGE ? [[], [], []] : [[]];
+  await assert.rejects(poller.poll(), /more than 2 pages/);
   assert.equal(status().through, start + poller.POLL_RANGE);
+});
+
+test("does not move on when labeling is turned off during a check", async () => {
+  configure({ mode: "on" });
+  auditPages = [[entry(13, AGENT), entry(12, AGENT)]];
+  onRequest = path => {
+    if (path.includes("/labels/")) {
+      configure({ mode: "off" });
+    }
+  };
+  await poller.poll();
+  assert.deepEqual(outcomes(), ["12 settings-changed"]);
+  assert.equal(status().through, null);
+  assert.equal(status().stopped, "settings-changed");
+  // When it is turned on again with the same settings, they are labeled.
+  onRequest = null;
+  configure({ mode: "on" });
+  await poller.poll();
+  assert.deepEqual(outcomes(), ["12 settings-changed", "12 labeled", "13 labeled"]);
+  assert.notEqual(status().through, null);
+});
+
+test("a repository that uses the last of the daily cap does not go first again", async () => {
+  configure({ mode: "on", repos: ["sympy/sympy", "sympy/live"] });
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY - 1 },
+    () => Date.now() - 60 * 1000);
+  auditFor = query => query.includes("repo:sympy/sympy ")
+    ? [[entry(12, AGENT)]]
+    : [[entry(5, AGENT, "sympy/live")]];
+  await poller.poll();
+  // The first repository was not held back by the cap, but used it up.
+  assert.equal(status("sympy/sympy").stopped, null);
+  assert.deepEqual(searches.map(search => search.query.split(" ")[1]), ["repo:sympy/sympy"]);
+  assert.equal(status("sympy/live"), undefined);
+  storage[labeler.TIMES_KEY] = storage[labeler.TIMES_KEY].slice(1);
+  searches = [];
+  await poller.poll();
+  assert.equal(searches[0].query.split(" ")[1], "repo:sympy/live");
+  assert.deepEqual(outcomes(), ["12 labeled", "5 labeled"]);
 });
 
 test("labels before it stores what it read, which labeling does not depend on", async () => {
@@ -462,11 +535,13 @@ test("a repository that reaches the daily cap does not keep the others waiting",
   await poller.poll();
   // The first repository used up the cap, so the second was not read.
   assert.deepEqual(searches.map(search => search.query.split(" ")[1]), ["repo:sympy/sympy"]);
-  assert.equal(status("sympy/sympy").capped, true);
+  assert.equal(status("sympy/sympy").stopped, "daily-cap");
   // When the cap allows a label again, the repository that waited is first.
   storage[labeler.TIMES_KEY] = storage[labeler.TIMES_KEY].slice(1);
   searches = [];
   await poller.poll();
   assert.equal(searches[0].query.split(" ")[1], "repo:sympy/live");
-  assert.deepEqual(outcomes(), ["12 labeled", "13 daily-cap", "5 labeled", "13 daily-cap"]);
+  // That used up the cap again, so the first repository was not read.
+  assert.equal(searches.length, 1);
+  assert.deepEqual(outcomes(), ["12 labeled", "13 daily-cap", "5 labeled"]);
 });

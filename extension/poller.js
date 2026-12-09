@@ -31,7 +31,8 @@ const POLL_MINUTES = 10;
 //   fingerprint  the labeling settings that through applies to
 //   seen         the number of audit log entries that the last check read
 //   reported     the number of them that were passed to labeler.js
-//   capped       whether the last check stopped at the daily cap
+//   stopped      null, or why the last check stopped before it had handled
+//                everything that it read: "daily-cap" or "settings-changed"
 //   error        null, or {kind, message} if the last check failed
 const POLL_KEY = "labelingPoll";
 // Events can appear in the audit log some time after they happen, and how
@@ -45,8 +46,13 @@ const POLL_OVERLAP = 6 * 60 * 60 * 1000;
 // or the last check is worked through in steps, and a failure or the daily
 // cap only costs the range that it happened in.
 const POLL_RANGE = 7 * 24 * 60 * 60 * 1000;
-// The most pages of results (25 entries each) read for one range.
-const POLL_MAX_PAGES = 200;
+// The most pages of results (25 entries each) read for one range. A range
+// that has more is read in halves, down to POLL_MIN_RANGE.
+let pollMaxPages = 200;
+const POLL_MIN_RANGE = 60 * 60 * 1000;
+// Outcomes of labeler.js after which a pull request is not handled yet, and
+// neither are the ones after it.
+const STOPPING_OUTCOMES = new Set(["daily-cap", "settings-changed"]);
 // The time between requests for pages of results, in milliseconds.
 let pollPageDelay = 500;
 
@@ -76,7 +82,7 @@ async function closeAuditReader() {
 async function readAuditEntries(org, query) {
   const entries = [];
   let after = null;
-  for (let page = 0; page < POLL_MAX_PAGES; page++) {
+  for (let page = 0; page < pollMaxPages; page++) {
     if (page > 0) {
       await new Promise(resolve => setTimeout(resolve, pollPageDelay));
     }
@@ -87,9 +93,9 @@ async function readAuditEntries(org, query) {
     }
     after = results.older;
   }
-  throw new Error(
+  throw new AuditLogError("too-many",
     `The audit log search ${JSON.stringify(query)} has more than ` +
-    `${POLL_MAX_PAGES} pages of results.`);
+    `${pollMaxPages} pages of results.`);
 }
 
 async function loadStatuses() {
@@ -101,8 +107,9 @@ async function saveStatus(repo, status) {
 }
 
 // Pass the pull requests of the REPORTED_KINDS among some audit log entries
-// to labeler.js, and count them in status. Return false if the daily cap
-// was reached before all of them were handled.
+// to labeler.js, and count them in status. Return null if all of them were
+// handled, and otherwise the one of the STOPPING_OUTCOMES that it stopped
+// at.
 async function reportEntries(repo, entries, status) {
   // Oldest first, so that when the daily cap is reached, it is the pull
   // requests that have waited longest that were labeled.
@@ -118,11 +125,11 @@ async function reportEntries(repo, entries, status) {
     }
     status.reported++;
     const outcome = await enqueue({ repo, number: Number(match[2]), agent: summary.agent });
-    if (outcome === "daily-cap") {
-      return false;
+    if (STOPPING_OUTCOMES.has(outcome)) {
+      return outcome;
     }
   }
-  return true;
+  return null;
 }
 
 // Keep what was read for the content script, which then has the labels for
@@ -149,25 +156,37 @@ async function pollRepo(settings, repo, previous) {
   const resumed = previous?.fingerprint === print && previous.through != null;
   const status = {
     checked: started, through: resumed ? previous.through : null, fingerprint: print,
-    seen: 0, reported: 0, capped: false, error: null,
+    seen: 0, reported: 0, stopped: null, error: null,
   };
   let from = Math.max(
     Date.parse(settings.since), resumed ? previous.through - POLL_OVERLAP : 0);
+  let span = POLL_RANGE;
   for (;;) {
-    const to = from + POLL_RANGE;
+    const to = from + span;
     const last = to >= started;
     const range = last ? `>=${isoTime(from)}` : `${isoTime(from)}..${isoTime(to)}`;
-    const entries = await readAuditEntries(
-      repo.split("/")[0], `action:pull_request.create repo:${repo} created:${range}`);
-    status.seen += entries.length;
-    if (!(await reportEntries(repo, entries, status))) {
-      // The rest of this range is not handled yet, so the next check reads
-      // it again.
-      status.capped = true;
-      return status;
+    let entries;
+    try {
+      entries = await readAuditEntries(
+        repo.split("/")[0], `action:pull_request.create repo:${repo} created:${range}`);
+    } catch (error) {
+      if (error.kind !== "too-many" || span <= POLL_MIN_RANGE) {
+        throw error;
+      }
+      // Too many pull requests to read at once. Read half the time instead,
+      // for the rest of this check.
+      span /= 2;
+      continue;
     }
+    status.seen += entries.length;
+    status.stopped = await reportEntries(repo, entries, status);
     // This comes after the labeling, which does not depend on it.
     await cacheEntries(entries);
+    if (status.stopped !== null) {
+      // The rest of this range is not handled yet, so the next check reads
+      // it again.
+      return status;
+    }
     status.through = last ? started : to;
     if (last) {
       return status;
@@ -209,11 +228,16 @@ async function pollAll() {
   const repos = settings.repos.toSorted(
     (a, b) => (stored[a]?.checked ?? 0) - (stored[b]?.checked ?? 0));
   let failure = null;
-  let capped = false;
+  let stopped = false;
   try {
     for (const repo of repos) {
-      if (capped) {
-        // Nothing more can be labeled in this check. This repository keeps
+      // The repository before this one may have used the last of the cap
+      // without being held back by it.
+      stopped ||= settings.mode === "on" &&
+        (await recentLabelTimes()).length >= MAX_LABELS_PER_DAY;
+      if (stopped) {
+        // Nothing more can be labeled in this check, or the settings are
+        // not the ones that it started with anymore. This repository keeps
         // its status, and with it its turn in the next check.
         if (stored[repo] !== undefined) {
           statuses[repo] = stored[repo];
@@ -222,7 +246,7 @@ async function pollAll() {
       }
       try {
         statuses[repo] = await pollRepo(settings, repo, stored[repo]);
-        capped = statuses[repo].capped;
+        stopped = statuses[repo].stopped !== null;
       } catch (error) {
         // The other repositories are still checked. This one keeps the
         // place in the audit log that it reached, and is checked again next
@@ -291,6 +315,9 @@ if (typeof module !== "undefined") {
     handlePollMessage, poll, schedulePolling,
     setPollPageDelay(delay) {
       pollPageDelay = delay;
+    },
+    setPollMaxPages(pages) {
+      pollMaxPages = pages;
     },
   };
 }

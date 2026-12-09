@@ -194,4 +194,4 @@ do not contact GitHub or read any real cookies.
 The tests of the extension's labeling run under Node.js, with a mocked
 GitHub API and audit log:
 
-    node --test tests/test_labeler.js tests/test_poller.js
+    node --test tests/test_labeler.js tests/test_poller.js tests/test_token.js

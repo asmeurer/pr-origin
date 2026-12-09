@@ -18,6 +18,13 @@ const OUTCOME_TEXT = {
   error: "Failed",
 };
 
+// What to add about a check that stopped before it was done.
+const STOPPED_NOTES = {
+  "daily-cap": " Stopped at the daily cap; the rest are checked again later.",
+  "settings-changed":
+    " Stopped because the settings changed; the rest are checked again later.",
+};
+
 const form = document.getElementById("settings");
 const fields = Object.fromEntries(
   ["mode", "repos", "label", "since", "token"].map(id => [id, document.getElementById(id)]));
@@ -88,7 +95,7 @@ async function showPolling() {
     } else {
       item.append(`${repo}: checked at ${when}. Read ${status.seen} audit log ` +
         `entries, ${status.reported} of them for pull requests opened by an agent.` +
-        (status.capped ? " Stopped at the daily cap; the rest are checked again later." : ""));
+        (STOPPED_NOTES[status.stopped] ?? ""));
     }
     items.push(item);
   }
