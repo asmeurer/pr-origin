@@ -116,6 +116,8 @@ Confirm access there, then reload the page.
 The extension can also add a label on GitHub to the pull requests that the
 audit log shows were opened by an AI agent driving the GitHub CLI, so that a
 bot without access to the audit log can act on them. This is off by default.
+[PLAN.md](PLAN.md) describes the policy that this is being built for, why it
+is designed this way, and what is not built yet.
 To set it up, open the extension's options: click "Details" for pr-origin on
 `chrome://extensions`, then "Extension options".
 
