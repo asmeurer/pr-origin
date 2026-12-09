@@ -223,6 +223,13 @@ test("requires the label to exist in the repository", async () => {
   assert.deepEqual(logged(), ["error"]);
 });
 
+test("a dry run does not need the label to exist", async () => {
+  configure({ mode: "dry-run" });
+  github.labelExists = false;
+  assert.equal(await labeler.consider(CANDIDATE), "would-label");
+  assert.deepEqual(logged(), ["would-label"]);
+});
+
 test("stops at the daily cap, and tries again later", async () => {
   configure({});
   const now = Date.now();

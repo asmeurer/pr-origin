@@ -172,10 +172,12 @@ async function decide(settings, token, repo, number) {
   if (await hasLabelHistory(token, repo, number, settings.label)) {
     return "label-history";
   }
-  await requireLabel(token, repo, settings.label);
   if (settings.mode === "dry-run") {
+    // A dry run does not need the label to exist yet, so that it can be
+    // tried before anything is changed in the repository.
     return "would-label";
   }
+  await requireLabel(token, repo, settings.label);
   const times = await recentLabelTimes();
   if (times.length >= MAX_LABELS_PER_DAY) {
     return "daily-cap";
