@@ -13,12 +13,27 @@ const { beforeEach, test } = require("node:test");
 
 const AGENT = "GitHub CLI 2.95.0 Agent/claude-code";
 const BROWSER = "Mozilla/5.0";
+const DAY = 24 * 60 * 60 * 1000;
+
+// The start date that many days before today, as it is in the settings.
+function daysAgo(days) {
+  return new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
+}
+
+// Yesterday, so that a check reads the audit log as a single range.
+const SINCE = daysAgo(1);
 
 let storage;
+// The token that token.js would return, or null.
+let storedToken;
+// Called with the items of each chrome.storage.local.set(), if set.
+let onStore;
 // The audit log searches that were made, as {org, query, after}.
 let searches;
 // The pages of audit log results, newest first, or an {error} to fail with.
+// If auditFor is set, it is called with the query and returns them instead.
 let auditPages;
+let auditFor;
 let readerOpen;
 let readersCreated;
 let badge;
@@ -44,14 +59,15 @@ globalThis.chrome = {
       assert.equal(message.type, "pr-origin-audit-page");
       assert.ok(readerOpen, "the audit log is read while the reader is closed");
       searches.push({ org: message.org, query: message.query, after: message.after });
-      if (auditPages.error) {
-        return { error: auditPages.error };
+      const pages = auditFor ? auditFor(message.query) : auditPages;
+      if (pages.error) {
+        return { error: pages.error };
       }
       const index = message.after === null ? 0 : Number(message.after);
       return {
         page: {
-          entries: auditPages[index],
-          older: index + 1 < auditPages.length ? String(index + 1) : null,
+          entries: pages[index],
+          older: index + 1 < pages.length ? String(index + 1) : null,
         },
       };
     },
@@ -62,6 +78,7 @@ globalThis.chrome = {
         return key in storage ? { [key]: structuredClone(storage[key]) } : {};
       },
       async set(items) {
+        onStore?.(items);
         Object.assign(storage, structuredClone(items));
       },
     },
@@ -91,13 +108,15 @@ globalThis.chrome = {
   },
 };
 
-// Every pull request is open, was opened on December 5, and has no label.
+globalThis.loadToken = async () => storedToken;
+
+// Every pull request is open, was just opened, and has no label.
 globalThis.fetch = async (url, options) => {
   const path = url.replace("https://api.github.com", "");
   requests.push({ method: options.method, path });
   let body = {};
   if (/\/pulls\/\d+$/.test(path)) {
-    body = { state: "open", created_at: "2026-12-05T10:00:00Z", labels: [] };
+    body = { state: "open", created_at: new Date().toISOString(), labels: [] };
   } else if (path.includes("/events?")) {
     body = [];
   }
@@ -110,10 +129,10 @@ poller.setPollPageDelay(0);
 
 function configure(settings) {
   storage[labeler.SETTINGS_KEY] = {
-    mode: "dry-run", label: "opened-by-agent", repos: ["sympy/sympy"], since: "2026-12-01",
+    mode: "dry-run", label: "opened-by-agent", repos: ["sympy/sympy"], since: SINCE,
     ...settings,
   };
-  storage[labeler.TOKEN_KEY] = "secret-token";
+  storedToken = "secret-token";
 }
 
 function outcomes() {
@@ -126,8 +145,11 @@ function status(repo = "sympy/sympy") {
 
 beforeEach(() => {
   storage = {};
+  storedToken = null;
+  onStore = null;
   searches = [];
   auditPages = [[]];
+  auditFor = null;
   readerOpen = false;
   readersCreated = 0;
   badge = null;
@@ -157,7 +179,7 @@ test("reads the audit log from the start date and reports the agents", async () 
   await poller.poll();
   assert.deepEqual(searches, [{
     org: "sympy",
-    query: "action:pull_request.create repo:sympy/sympy created:>=2026-12-01T00:00:00Z",
+    query: `action:pull_request.create repo:sympy/sympy created:>=${SINCE}T00:00:00Z`,
     after: null,
   }]);
   assert.deepEqual(outcomes(), ["12 would-label"]);
@@ -214,7 +236,7 @@ test("starts over from the start date when the settings change", async () => {
   configure({ mode: "on" });
   searches = [];
   await poller.poll();
-  assert.match(searches[0].query, /created:>=2026-12-01T00:00:00Z$/);
+  assert.ok(searches[0].query.endsWith(`created:>=${SINCE}T00:00:00Z`));
   assert.deepEqual(outcomes(), ["12 would-label", "12 labeled"]);
 });
 
@@ -259,12 +281,13 @@ test("does not move on while the daily cap holds pull requests back", async () =
   // It stops at the first pull request that the cap held back.
   assert.deepEqual(outcomes(), ["12 labeled", "13 daily-cap"]);
   assert.equal(status().through, null);
+  assert.equal(status().capped, true);
   assert.equal(status().error, null);
   // Once the cap allows it, the rest are labeled.
   storage[labeler.TIMES_KEY] = [];
   searches = [];
   await poller.poll();
-  assert.match(searches[0].query, /created:>=2026-12-01T00:00:00Z$/);
+  assert.ok(searches[0].query.endsWith(`created:>=${SINCE}T00:00:00Z`));
   assert.deepEqual(outcomes(),
     ["12 labeled", "13 daily-cap", "13 labeled", "14 labeled"]);
   assert.notEqual(status().through, null);
@@ -301,19 +324,19 @@ test("reports when GitHub asks to confirm access, and keeps its place", async ()
 
 test("a failure to label keeps the place in the audit log", async () => {
   configure({ mode: "on" });
-  delete storage[labeler.TOKEN_KEY];
+  storedToken = null;
   auditPages = [[entry(12, AGENT)]];
   await assert.rejects(poller.poll(), /no token is stored/);
   assert.equal(status().through, undefined);
   assert.equal(badge, "!");
-  storage[labeler.TOKEN_KEY] = "secret-token";
+  storedToken = "secret-token";
   await poller.poll();
   assert.deepEqual(outcomes(), ["12 error", "12 labeled"]);
 });
 
 test("a failure in one repository does not stop the others", async () => {
   configure({ repos: ["sympy/sympy", "sympy/live"], mode: "on" });
-  delete storage[labeler.TOKEN_KEY];
+  storedToken = null;
   auditPages = [[entry(12, AGENT)]];
   await assert.rejects(poller.poll(), /no token is stored/);
   assert.equal(status("sympy/sympy").error.kind, "other");
@@ -353,6 +376,97 @@ test("the Check now message answers when the check is done", async () => {
   const response = await new Promise(resolve => {
     assert.equal(poller.handlePollMessage({ type: "pr-origin-poll" }, sender, resolve), true);
   });
-  assert.deepEqual(response, {});
+  assert.deepEqual(response, { outcome: "checked" });
   assert.equal(searches.length, 1);
+});
+
+test("the Check now message says when the daily cap kept it from checking", async () => {
+  configure({ mode: "on" });
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
+    () => Date.now() - 60 * 1000);
+  const response = await new Promise(resolve => {
+    poller.handlePollMessage({ type: "pr-origin-poll" }, { id: "extension-id" }, resolve);
+  });
+  assert.deepEqual(response, { outcome: "capped" });
+});
+
+test("reads a long time in ranges, and keeps its place after each one", async () => {
+  configure({ since: daysAgo(20) });
+  const start = Date.parse(daysAgo(20));
+  const iso = time => new Date(time).toISOString().replace(/\.\d+Z$/, "Z");
+  let saved = [];
+  onStore = items => {
+    if (poller.POLL_KEY in items) {
+      saved.push(items[poller.POLL_KEY]["sympy/sympy"].through);
+    }
+  };
+  await poller.poll();
+  assert.deepEqual(searches.map(search => search.query.split("created:")[1]), [
+    `${iso(start)}..${iso(start + poller.POLL_RANGE)}`,
+    `${iso(start + poller.POLL_RANGE)}..${iso(start + 2 * poller.POLL_RANGE)}`,
+    `>=${iso(start + 2 * poller.POLL_RANGE)}`,
+  ]);
+  assert.deepEqual(saved.slice(0, 2), [start + poller.POLL_RANGE, start + 2 * poller.POLL_RANGE]);
+  assert.ok(status().through > start + 2 * poller.POLL_RANGE);
+});
+
+test("a failure in a later range keeps the ranges before it", async () => {
+  // 18 days is two whole ranges and a last one that is short enough for
+  // the next check to read what is left in one range.
+  configure({ since: daysAgo(18) });
+  const start = Date.parse(daysAgo(18));
+  auditFor = query => query.includes("created:>=")
+    ? { error: { kind: "http", message: "GitHub returned HTTP 500." } }
+    : [[]];
+  await assert.rejects(poller.poll(), /HTTP 500/);
+  assert.equal(status().through, start + 2 * poller.POLL_RANGE);
+  assert.equal(status().error.kind, "http");
+  // The next check starts where the last one got to, not at the start date.
+  auditFor = null;
+  searches = [];
+  await poller.poll();
+  assert.equal(searches.length, 1);
+  assert.equal(status().error, null);
+});
+
+test("a range that has too many pages fails without losing earlier ranges", async () => {
+  configure({ since: daysAgo(10) });
+  const start = Date.parse(daysAgo(10));
+  // The second range never runs out of pages.
+  auditFor = query => query.includes("created:>=")
+    ? Array.from({ length: 1000 }, () => [])
+    : [[]];
+  await assert.rejects(poller.poll(), /more than 200 pages/);
+  assert.equal(status().through, start + poller.POLL_RANGE);
+});
+
+test("labels before it stores what it read, which labeling does not depend on", async () => {
+  configure({});
+  auditPages = [[entry(12, AGENT)]];
+  onStore = items => {
+    if (Object.keys(items).some(key => key.startsWith("pr:"))) {
+      throw new Error("The storage is full.");
+    }
+  };
+  await assert.rejects(poller.poll(), /storage is full/);
+  assert.deepEqual(outcomes(), ["12 would-label"]);
+});
+
+test("a repository that reaches the daily cap does not keep the others waiting", async () => {
+  configure({ mode: "on", repos: ["sympy/sympy", "sympy/live"] });
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY - 1 },
+    () => Date.now() - 60 * 1000);
+  auditFor = query => query.includes("repo:sympy/sympy ")
+    ? [[entry(13, AGENT), entry(12, AGENT)]]
+    : [[entry(5, AGENT, "sympy/live")]];
+  await poller.poll();
+  // The first repository used up the cap, so the second was not read.
+  assert.deepEqual(searches.map(search => search.query.split(" ")[1]), ["repo:sympy/sympy"]);
+  assert.equal(status("sympy/sympy").capped, true);
+  // When the cap allows a label again, the repository that waited is first.
+  storage[labeler.TIMES_KEY] = storage[labeler.TIMES_KEY].slice(1);
+  searches = [];
+  await poller.poll();
+  assert.equal(searches[0].query.split(" ")[1], "repo:sympy/live");
+  assert.deepEqual(outcomes(), ["12 labeled", "13 daily-cap", "5 labeled", "13 daily-cap"]);
 });

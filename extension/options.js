@@ -14,6 +14,7 @@ const OUTCOME_TEXT = {
   "already-labeled": "Skipped: already has the label",
   "label-history": "Skipped: the label was added or removed before",
   "daily-cap": `Skipped: ${MAX_LABELS_PER_DAY} labels were added in the last day`,
+  "settings-changed": "Skipped: the settings changed while it was being checked",
   error: "Failed",
 };
 
@@ -28,9 +29,8 @@ function showStatus(message, isError = false) {
 }
 
 async function showTokenState() {
-  const stored = await chrome.storage.local.get(TOKEN_KEY);
   document.getElementById("token-state").textContent =
-    stored[TOKEN_KEY] ? "a token is stored" : "no token is stored";
+    (await loadToken()) ? "a token is stored" : "no token is stored";
 }
 
 async function showSettings() {
@@ -87,7 +87,8 @@ async function showPolling() {
       }
     } else {
       item.append(`${repo}: checked at ${when}. Read ${status.seen} audit log ` +
-        `entries, ${status.reported} of them for pull requests opened by an agent.`);
+        `entries, ${status.reported} of them for pull requests opened by an agent.` +
+        (status.capped ? " Stopped at the daily cap; the rest are checked again later." : ""));
     }
     items.push(item);
   }
@@ -113,18 +114,18 @@ form.addEventListener("submit", async event => {
     if (settings.mode !== "off" && !settings.repos.length) {
       throw new Error("List at least one repository, or set the mode to off.");
     }
-    if (settings.mode === "on" && !token && !(await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY]) {
+    if (settings.mode === "on" && !token && !(await loadToken())) {
       throw new Error("A token is required to turn labeling on.");
     }
   } catch (error) {
     showStatus(error.message, true);
     return;
   }
-  const items = { [SETTINGS_KEY]: settings };
+  // The token is stored first, so that labeling is never on without one.
   if (token) {
-    items[TOKEN_KEY] = token;
+    await saveToken(token);
   }
-  await chrome.storage.local.set(items);
+  await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
   fields.token.value = "";
   await showTokenState();
   showStatus("Saved.");
@@ -136,7 +137,7 @@ document.getElementById("remove-token").addEventListener("click", async () => {
     showStatus("Set the mode to off or dry run and save before removing the token.", true);
     return;
   }
-  await chrome.storage.local.remove(TOKEN_KEY);
+  await removeToken();
   await showTokenState();
   showStatus("Removed the stored token.");
 });
@@ -160,7 +161,14 @@ document.getElementById("poll-now").addEventListener("click", async () => {
   pollStatus.textContent = "Checking…";
   const response = await chrome.runtime.sendMessage({ type: "pr-origin-poll" });
   pollStatus.className = response.error ? "error" : "";
-  pollStatus.textContent = response.error ? "The check failed." : "Checked.";
+  if (response.error) {
+    pollStatus.textContent = "The check failed.";
+  } else if (response.outcome === "capped") {
+    pollStatus.textContent = `Not checked: ${MAX_LABELS_PER_DAY} labels were added ` +
+      "in the last day, so nothing can be labeled yet.";
+  } else {
+    pollStatus.textContent = "Checked.";
+  }
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {

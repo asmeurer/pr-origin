@@ -31,6 +31,7 @@ const POLL_MINUTES = 10;
 //   fingerprint  the labeling settings that through applies to
 //   seen         the number of audit log entries that the last check read
 //   reported     the number of them that were passed to labeler.js
+//   capped       whether the last check stopped at the daily cap
 //   error        null, or {kind, message} if the last check failed
 const POLL_KEY = "labelingPoll";
 // Events can appear in the audit log some time after they happen, and how
@@ -39,7 +40,12 @@ const POLL_KEY = "labelingPoll";
 // missed. Reading a pull request again costs nothing, because labeler.js
 // keeps its decision about it for a day.
 const POLL_OVERLAP = 6 * 60 * 60 * 1000;
-// The most pages of results (25 entries each) read in one check.
+// The audit log is read in ranges of this much time, oldest first, and the
+// place in it is kept after each range. So a long time since the start date
+// or the last check is worked through in steps, and a failure or the daily
+// cap only costs the range that it happened in.
+const POLL_RANGE = 7 * 24 * 60 * 60 * 1000;
+// The most pages of results (25 entries each) read for one range.
 const POLL_MAX_PAGES = 200;
 // The time between requests for pages of results, in milliseconds.
 let pollPageDelay = 500;
@@ -83,36 +89,21 @@ async function readAuditEntries(org, query) {
   }
   throw new Error(
     `The audit log search ${JSON.stringify(query)} has more than ` +
-    `${POLL_MAX_PAGES} pages of results. Choose a later start date.`);
+    `${POLL_MAX_PAGES} pages of results.`);
 }
 
-// Check one repository, and return its new status. previous is its status
-// from the last check, if there was one.
-async function pollRepo(settings, repo, previous) {
-  const started = Date.now();
-  const print = fingerprint(settings);
-  // A change of settings can change what is done with a pull request that
-  // was already seen, so the audit log is then read from the start date
-  // again. labeler.js remembers the pull requests that it labeled.
-  const resumed = previous?.fingerprint === print && previous.through != null;
-  const from = Math.max(
-    Date.parse(settings.since), resumed ? previous.through - POLL_OVERLAP : 0);
-  const query = `action:pull_request.create repo:${repo} created:>=${isoTime(from)}`;
-  const entries = await readAuditEntries(repo.split("/")[0], query);
+async function loadStatuses() {
+  return (await chrome.storage.local.get(POLL_KEY))[POLL_KEY] ?? {};
+}
 
-  // Keep what was read for the content script, which then has the labels
-  // for these pull requests without looking them up.
-  const records = {};
-  for (const entry of entries) {
-    const key = entryKey(entry);
-    if (key !== null) {
-      records[key] = recordFor(entry);
-    }
-  }
-  await chrome.storage.local.set(records);
+async function saveStatus(repo, status) {
+  await chrome.storage.local.set({ [POLL_KEY]: { ...await loadStatuses(), [repo]: status } });
+}
 
-  let reported = 0;
-  let through = started;
+// Pass the pull requests of the REPORTED_KINDS among some audit log entries
+// to labeler.js, and count them in status. Return false if the daily cap
+// was reached before all of them were handled.
+async function reportEntries(repo, entries, status) {
   // Oldest first, so that when the daily cap is reached, it is the pull
   // requests that have waited longest that were labeled.
   for (const entry of entries.toReversed()) {
@@ -125,19 +116,65 @@ async function pollRepo(settings, repo, previous) {
     if (!REPORTED_KINDS.has(summary.kind)) {
       continue;
     }
-    reported++;
+    status.reported++;
     const outcome = await enqueue({ repo, number: Number(match[2]), agent: summary.agent });
     if (outcome === "daily-cap") {
-      // The rest are not handled yet, so the next check reads the same part
-      // of the audit log again.
-      through = resumed ? previous.through : null;
-      break;
+      return false;
     }
   }
-  return {
-    checked: started, through, fingerprint: print,
-    seen: entries.length, reported, error: null,
+  return true;
+}
+
+// Keep what was read for the content script, which then has the labels for
+// these pull requests without looking them up.
+async function cacheEntries(entries) {
+  const records = {};
+  for (const entry of entries) {
+    const key = entryKey(entry);
+    if (key !== null) {
+      records[key] = recordFor(entry);
+    }
+  }
+  await chrome.storage.local.set(records);
+}
+
+// Check one repository, and return its new status. previous is its status
+// from the last check, if there was one.
+async function pollRepo(settings, repo, previous) {
+  const started = Date.now();
+  const print = fingerprint(settings);
+  // A change of settings can change what is done with a pull request that
+  // was already seen, so the audit log is then read from the start date
+  // again. labeler.js remembers the pull requests that it labeled.
+  const resumed = previous?.fingerprint === print && previous.through != null;
+  const status = {
+    checked: started, through: resumed ? previous.through : null, fingerprint: print,
+    seen: 0, reported: 0, capped: false, error: null,
   };
+  let from = Math.max(
+    Date.parse(settings.since), resumed ? previous.through - POLL_OVERLAP : 0);
+  for (;;) {
+    const to = from + POLL_RANGE;
+    const last = to >= started;
+    const range = last ? `>=${isoTime(from)}` : `${isoTime(from)}..${isoTime(to)}`;
+    const entries = await readAuditEntries(
+      repo.split("/")[0], `action:pull_request.create repo:${repo} created:${range}`);
+    status.seen += entries.length;
+    if (!(await reportEntries(repo, entries, status))) {
+      // The rest of this range is not handled yet, so the next check reads
+      // it again.
+      status.capped = true;
+      return status;
+    }
+    // This comes after the labeling, which does not depend on it.
+    await cacheEntries(entries);
+    status.through = last ? started : to;
+    if (last) {
+      return status;
+    }
+    await saveStatus(repo, status);
+    from = to;
+  }
 }
 
 // Show whether the last check failed on the extension's toolbar button.
@@ -149,32 +186,50 @@ async function showProblem(error) {
   });
 }
 
+// Check every repository. Return "off" if labeling is off, "capped" if
+// nothing was read because the daily cap is reached, and "checked"
+// otherwise.
 async function pollAll() {
   const settings = await loadSettings();
   validateSettings(settings);
   if (settings.mode === "off" || !settings.repos.length) {
     await showProblem(null);
-    return;
+    return "off";
   }
   if (settings.mode === "on" && (await recentLabelTimes()).length >= MAX_LABELS_PER_DAY) {
     // Nothing can be labeled until the daily cap allows it, and a check
     // that is held back by the cap reads the same part of the audit log
     // again every time. So wait instead.
-    return;
+    return "capped";
   }
-  const stored = (await chrome.storage.local.get(POLL_KEY))[POLL_KEY] ?? {};
+  const stored = await loadStatuses();
   const statuses = {};
+  // The repository that was checked longest ago comes first, so that one
+  // that uses up the daily cap does not keep the others from being labeled.
+  const repos = settings.repos.toSorted(
+    (a, b) => (stored[a]?.checked ?? 0) - (stored[b]?.checked ?? 0));
   let failure = null;
+  let capped = false;
   try {
-    for (const repo of settings.repos) {
+    for (const repo of repos) {
+      if (capped) {
+        // Nothing more can be labeled in this check. This repository keeps
+        // its status, and with it its turn in the next check.
+        if (stored[repo] !== undefined) {
+          statuses[repo] = stored[repo];
+        }
+        continue;
+      }
       try {
         statuses[repo] = await pollRepo(settings, repo, stored[repo]);
+        capped = statuses[repo].capped;
       } catch (error) {
-        // The other repositories are still checked. This one keeps its
-        // place in the audit log, and is checked again next time.
+        // The other repositories are still checked. This one keeps the
+        // place in the audit log that it reached, and is checked again next
+        // time.
         failure ??= error;
         statuses[repo] = {
-          ...stored[repo],
+          ...(await loadStatuses())[repo],
           checked: Date.now(),
           error: { kind: error.kind ?? "other", message: error.message },
         };
@@ -188,6 +243,7 @@ async function pollAll() {
   if (failure !== null) {
     throw failure;
   }
+  return "checked";
 }
 
 let polling = null;
@@ -221,7 +277,7 @@ function handlePollMessage(message, sender, sendResponse) {
     return false;
   }
   poll().then(
-    () => sendResponse({}),
+    outcome => sendResponse({ outcome }),
     error => {
       sendResponse({ error: String(error) });
       throw error;
@@ -231,8 +287,8 @@ function handlePollMessage(message, sender, sendResponse) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    POLL_ALARM, POLL_KEY, POLL_OVERLAP, handleAlarm, handlePollMessage, poll,
-    schedulePolling,
+    POLL_ALARM, POLL_KEY, POLL_OVERLAP, POLL_RANGE, handleAlarm,
+    handlePollMessage, poll, schedulePolling,
     setPollPageDelay(delay) {
       pollPageDelay = delay;
     },

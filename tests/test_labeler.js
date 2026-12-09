@@ -3,8 +3,8 @@
  *
  *     node --test tests/test_labeler.js
  *
- * chrome.storage and fetch are replaced with fakes, so the tests do not
- * contact GitHub.
+ * chrome.storage, the token store, and fetch are replaced with fakes, so the
+ * tests do not contact GitHub.
  */
 "use strict";
 
@@ -12,9 +12,15 @@ const assert = require("node:assert/strict");
 const { beforeEach, test } = require("node:test");
 
 let storage;
+// The token that token.js would return, or null.
+let storedToken;
 let requests;
-// What the fake GitHub API says about the pull request.
+// What the fake GitHub API says about the pull request. Its onRequest, if
+// set, is called with the method and path of each request before it is
+// answered.
 let github;
+
+globalThis.loadToken = async () => storedToken;
 
 globalThis.chrome = {
   runtime: { id: "extension-id" },
@@ -37,6 +43,7 @@ function respond(status, body) {
 globalThis.fetch = async (url, options) => {
   const path = url.replace("https://api.github.com", "");
   requests.push({ method: options.method, path, options });
+  github.onRequest?.(options.method, path);
   if (options.method === "GET" && path === "/repos/sympy/sympy/pulls/7") {
     return github.pull === null ? respond(404, {}) : respond(200, github.pull);
   }
@@ -62,9 +69,7 @@ function configure(settings, token = "secret-token") {
     mode: "on", label: "opened-by-agent", repos: ["sympy/sympy"], since: "2026-12-01",
     ...settings,
   };
-  if (token !== null) {
-    storage[labeler.TOKEN_KEY] = token;
-  }
+  storedToken = token;
 }
 
 function posts() {
@@ -77,6 +82,7 @@ function logged() {
 
 beforeEach(() => {
   storage = {};
+  storedToken = null;
   requests = [];
   github = {
     pull: { state: "open", created_at: "2026-12-05T10:00:00Z", labels: [] },
@@ -87,10 +93,10 @@ beforeEach(() => {
 });
 
 test("does nothing with the default settings", async () => {
-  storage[labeler.TOKEN_KEY] = "secret-token";
+  storedToken = "secret-token";
   assert.equal(await labeler.consider(CANDIDATE), "ignored");
   assert.deepEqual(requests, []);
-  assert.deepEqual(Object.keys(storage), [labeler.TOKEN_KEY]);
+  assert.deepEqual(storage, {});
 });
 
 test("does nothing when the mode is off", async () => {
@@ -119,6 +125,51 @@ test("never sends cookies to the API", async () => {
   configure({});
   await labeler.consider(CANDIDATE);
   assert.ok(requests.every(request => request.options.credentials === "omit"));
+});
+
+test("does not keep the token where content scripts can read it", async () => {
+  configure({});
+  await labeler.consider(CANDIDATE);
+  assert.equal(JSON.stringify(storage).includes("secret-token"), false);
+});
+
+test("matches repository names without regard to case", async () => {
+  configure({ repos: ["sympy/sympy"] });
+  assert.equal(await labeler.consider({ ...CANDIDATE, repo: "SymPy/SymPy" }), "labeled");
+  // The name in the settings is the one that is used.
+  assert.equal(posts()[0].path, "/repos/sympy/sympy/issues/7/labels");
+  // And the two spellings are the same pull request.
+  requests = [];
+  assert.equal(await labeler.consider(CANDIDATE), "labeled");
+  assert.deepEqual(requests, []);
+});
+
+test("does not add the label if labeling is turned off while it is checking", async () => {
+  configure({});
+  github.onRequest = (method, path) => {
+    if (path.includes("/labels/")) {
+      configure({ mode: "off" });
+    }
+  };
+  assert.equal(await labeler.consider(CANDIDATE), "settings-changed");
+  assert.equal(posts().length, 0);
+  assert.equal(labeler.TIMES_KEY in storage, false);
+  // It is not a decision, so the pull request is handled when labeling is
+  // turned on again.
+  github.onRequest = null;
+  configure({});
+  assert.equal(await labeler.consider(CANDIDATE), "labeled");
+});
+
+test("does not add the label if the repository is removed while it is checking", async () => {
+  configure({});
+  github.onRequest = (method, path) => {
+    if (path.includes("/labels/")) {
+      configure({ repos: ["sympy/live"] });
+    }
+  };
+  assert.equal(await labeler.consider(CANDIDATE), "settings-changed");
+  assert.equal(posts().length, 0);
 });
 
 test("adds the label only once", async () => {

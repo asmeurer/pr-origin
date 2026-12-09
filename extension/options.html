@@ -70,7 +70,8 @@
     A fine-grained personal access token that can only access the
     repositories above, with the "Pull requests" permission set to "Read and
     write". Dry run mode works without one on public repositories. The token
-    is stored in this browser profile, unencrypted, and is only sent to
+    is stored in this browser profile, unencrypted, where the scripts that
+    the extension runs in GitHub pages cannot read it. It is only sent to
     api.github.com.
   </p>
 
@@ -93,6 +94,7 @@
   <tbody id="log"></tbody>
 </table>
 
+<script src="token.js"></script>
 <script src="labeler.js"></script>
 <script src="poller.js"></script>
 <script src="options.js"></script>

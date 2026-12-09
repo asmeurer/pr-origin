@@ -160,7 +160,11 @@ In the extension, which are built:
 - A label is never added twice. A pull request that the label was ever added
   to or removed from is skipped, so the label stays off when a maintainer
   removes it, even when several owners run the extension.
-- At most 25 labels in any 24 hours.
+- At most 25 labels in any 24 hours. This is counted in each browser
+  profile, so it does not limit several owners together. The limit in
+  sympy-bot, below, is the one that covers everyone.
+- A label is not added if labeling was turned off, or its settings were
+  changed, while the pull request was being checked.
 - Adding a label requires that the label already exists in the repository.
 
 In sympy-bot, which are not built:
@@ -262,9 +266,10 @@ What has been checked in a real browser:
 - **How late events can appear in the audit log is not known.** Each check
   reads the previous six hours again. An event that appears later than that
   is missed.
-- **The token is stored unencrypted** in the extension's storage in the
-  browser profile. This is why it is limited to the pull requests of the
-  labeled repositories.
+- **The token is stored unencrypted** in the browser profile, in a database
+  of the extension that the scripts it runs in GitHub pages cannot read.
+  This is why it is limited to the pull requests of the labeled
+  repositories.
 - **Without a token, a dry run is limited** to 60 requests to the GitHub API
   per hour.
 

@@ -7,8 +7,9 @@
  * nothing on GitHub. In "on" mode it adds the label through the GitHub REST
  * API, with a personal access token that is entered in the options.
  *
- * The audit log itself is only read by the content script, with the
- * browser's GitHub session. The token is only used here, and only needs
+ * The audit log is read with the browser's GitHub session, by the content
+ * script and by poller.js. The token is only used here. It is kept by
+ * token.js, where the content scripts cannot read it, and only needs
  * permission to write to the pull requests of the repositories that are
  * labeled.
  */
@@ -16,7 +17,6 @@
 
 const API = "https://api.github.com";
 const SETTINGS_KEY = "labeling";
-const TOKEN_KEY = "labelingToken";
 const LOG_KEY = "labelingLog";
 // The times at which labels were added in the last day, for the daily cap.
 // This is kept apart from the activity log, which is trimmed and can be
@@ -36,7 +36,9 @@ const LABEL_DAY = 24 * 60 * 60 * 1000;
 // case the pull request changed.
 const RECHECK = LABEL_DAY;
 // The most labels added in any 24 hours. This limits the damage if the
-// classification or the audit log page ever goes wrong.
+// classification or the audit log page ever goes wrong. It is counted in
+// this browser profile only. Another owner who runs the extension has their
+// own count.
 const MAX_LABELS_PER_DAY = 25;
 const MAX_LOG_ENTRIES = 300;
 const EVENTS_PER_PAGE = 100;
@@ -44,7 +46,7 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SINCE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Decisions that are not kept, so that they are made again the next time the
 // pull request is reported.
-const RETRIED_OUTCOMES = new Set(["daily-cap"]);
+const RETRIED_OUTCOMES = new Set(["daily-cap", "settings-changed"]);
 
 function decisionKey(repo, number) {
   return `labeling:${repo}#${number}`;
@@ -73,6 +75,12 @@ function validateSettings(settings) {
   if (settings.mode !== "off" && !settings.since) {
     throw new Error("A start date is required when labeling is not off.");
   }
+}
+
+// The name of a repository as it is written in the settings, or undefined if
+// it is not listed there. GitHub does not distinguish the case of names.
+function configuredRepo(settings, repo) {
+  return settings.repos.find(name => name.toLowerCase() === repo.toLowerCase());
 }
 
 // Decisions are made again when any of these change.
@@ -154,6 +162,7 @@ async function recentLabelTimes() {
 //   already-labeled    it has the label
 //   label-history      the label was added to it or removed from it before
 //   daily-cap          MAX_LABELS_PER_DAY labels were added in the last day
+//   settings-changed   the settings were changed while it was being checked
 //
 // Every request is one that the "Pull requests" permission of a fine-grained
 // token covers. The labels and events are requested as those of an issue,
@@ -181,6 +190,12 @@ async function decide(settings, token, repo, number) {
   const times = await recentLabelTimes();
   if (times.length >= MAX_LABELS_PER_DAY) {
     return "daily-cap";
+  }
+  // The requests above take a while. If labeling was turned off or changed
+  // in the options in the meantime, the label must not be added anymore.
+  const current = await loadSettings();
+  if (fingerprint(current) !== fingerprint(settings) || !configuredRepo(current, repo)) {
+    return "settings-changed";
   }
   // The time is recorded first, so that a label can never be added without
   // counting toward the cap.
@@ -212,13 +227,15 @@ function isSettled(decision, settings) {
 // candidate is {repo, number, agent}, where agent is the name of the agent
 // from the audit log, which is only used in the activity log.
 async function consider(candidate) {
-  const { repo, number } = candidate;
-  if (typeof repo !== "string" || !REPO_RE.test(repo) || !Number.isSafeInteger(number) || number <= 0) {
+  const { number } = candidate;
+  if (typeof candidate.repo !== "string" || !REPO_RE.test(candidate.repo) ||
+      !Number.isSafeInteger(number) || number <= 0) {
     throw new Error(`Invalid pull request ${JSON.stringify(candidate)}.`);
   }
   const settings = await loadSettings();
   validateSettings(settings);
-  if (settings.mode === "off" || !settings.repos.includes(repo)) {
+  const repo = configuredRepo(settings, candidate.repo);
+  if (settings.mode === "off" || repo === undefined) {
     return "ignored";
   }
   const key = decisionKey(repo, number);
@@ -226,7 +243,7 @@ async function consider(candidate) {
   if (isSettled(previous, settings)) {
     return previous.outcome;
   }
-  const token = (await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY];
+  const token = await loadToken();
   const entry = { repo, number, agent: String(candidate.agent ?? ""), mode: settings.mode };
   let outcome;
   try {
@@ -285,7 +302,7 @@ function handleMessage(message, sender, sendResponse) {
 if (typeof module !== "undefined") {
   module.exports = {
     DEFAULT_SETTINGS, LOG_KEY, MAX_LABELS_PER_DAY, SETTINGS_KEY, TIMES_KEY,
-    TOKEN_KEY, consider, decisionKey, enqueue, fingerprint, handleMessage,
-    loadSettings, recentLabelTimes, validateSettings,
+    consider, decisionKey, enqueue, fingerprint, handleMessage, loadSettings,
+    recentLabelTimes, validateSettings,
   };
 }

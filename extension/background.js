@@ -10,7 +10,7 @@
  */
 "use strict";
 
-importScripts("auditlog.js", "labeler.js", "poller.js");
+importScripts("auditlog.js", "token.js", "labeler.js", "poller.js");
 chrome.runtime.onMessage.addListener(handleMessage);
 chrome.runtime.onMessage.addListener(handlePollMessage);
 chrome.alarms.onAlarm.addListener(handleAlarm);
@@ -19,7 +19,9 @@ schedulePolling();
 
 const POLL_INTERVAL = 1000;
 // The files that the manifest does not name.
-const OTHER_FILES = ["labeler.js", "poller.js", "options.js", "offscreen.html", "offscreen.js"];
+const OTHER_FILES = [
+  "labeler.js", "poller.js", "token.js", "options.js", "offscreen.html", "offscreen.js",
+];
 
 // The files that the extension is made of.
 function watchedFiles() {

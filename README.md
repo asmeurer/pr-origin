@@ -129,18 +129,21 @@ To set it up, open the extension's options: click "Details" for pr-origin on
 
 Only the repositories listed in the options are labeled, and only pull
 requests opened on or after the start date. The label must already exist in
-the repository, except for a dry run. A pull request is skipped if it is closed or merged, or if
-the label was ever added to it or removed from it before, so a label that a
-maintainer removes is not added back. At most 25 labels are added in any 24
-hours. The options page lists everything that was labeled, skipped, or
-failed.
+the repository, except for a dry run. A pull request is skipped if it is
+closed or merged, or if the label was ever added to it or removed from it
+before, so a label that a maintainer removes is not added back. At most 25
+labels are added in any 24 hours. That limit is counted in each browser
+profile, so two owners who both run the extension can add 25 each. The
+options page lists everything that was labeled, skipped, or failed.
 
 While labeling is not off, the extension checks the audit log for new pull
 requests every 10 minutes, whether or not a GitHub page is open. It reads
 every pull request that was opened since its last check, so it does not
 matter how many there were, whether they are still on the first page of the
-pull request list, or how long Chrome was closed. The pull requests in the
-lists and pages that you open are also considered right away.
+pull request list, or how long Chrome was closed. A long time is read a week
+at a time, and the extension keeps its place after each week. The pull
+requests in the lists and pages that you open are also considered right
+away.
 
 For this, Chrome has to be running and signed in to GitHub as an owner of
 the organization. When a check fails, the extension's toolbar button shows a
@@ -155,10 +158,11 @@ token](https://github.com/settings/personal-access-tokens) that can only
 access the repositories to label, with the "Pull requests" repository
 permission set to "Read and write" and no other permissions. Dry run mode
 works without a token on public repositories, within GitHub's limit of 60
-unauthenticated requests per hour, which is about 20 pull requests. The token is kept in the extension's
-storage in the browser profile, which is not encrypted, and it is only sent
-to api.github.com. The browser's GitHub session is still only used to read
-the audit log.
+unauthenticated requests per hour, which is about 20 pull requests. The
+token is kept in a database of the extension in the browser profile. The
+database is not encrypted, but the scripts that the extension runs in GitHub
+pages cannot read it. The token is only sent to api.github.com. The
+browser's GitHub session is still only used to read the audit log.
 
 ## Classification
 
