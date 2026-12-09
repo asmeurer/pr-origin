@@ -16,8 +16,8 @@ chrome.runtime.onMessage.addListener(handlePollMessage);
 chrome.alarms.onAlarm.addListener(handleAlarm);
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 schedulePolling();
-// This moves a token that version 0.3.0 stored to where it is kept now.
-loadToken();
+// Version 0.3.0 kept the token where the content scripts can read it.
+clearLegacyToken();
 
 const POLL_INTERVAL = 1000;
 // The files that the manifest does not name.

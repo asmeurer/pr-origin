@@ -9,7 +9,7 @@
  * what labeling needs.
  *
  * Version 0.3.0 kept the token in chrome.storage.local. A token that is
- * still there is moved to the database the first time it is asked for.
+ * still there is removed, and has to be entered again.
  */
 "use strict";
 
@@ -44,34 +44,25 @@ function tokenRequest(mode, makeRequest) {
   });
 }
 
-async function readToken() {
+// Return the stored token, or null if there is none.
+async function loadToken() {
   return (await tokenRequest("readonly", store => store.get(TOKEN_NAME))) ?? null;
 }
 
-// Return the stored token, or null if there is none.
-async function loadToken() {
-  const legacy = (await chrome.storage.local.get(LEGACY_TOKEN_KEY))[LEGACY_TOKEN_KEY];
-  if (legacy === undefined) {
-    return readToken();
-  }
-  // A token that was saved since then is the newer one, and is kept.
-  const token = (await readToken()) ?? legacy;
-  await tokenRequest("readwrite", store => store.put(token, TOKEN_NAME));
-  // Only once the database has it.
+async function clearLegacyToken() {
   await chrome.storage.local.remove(LEGACY_TOKEN_KEY);
-  return token;
 }
 
 async function saveToken(token) {
   await tokenRequest("readwrite", store => store.put(token, TOKEN_NAME));
-  await chrome.storage.local.remove(LEGACY_TOKEN_KEY);
+  await clearLegacyToken();
 }
 
 async function removeToken() {
   await tokenRequest("readwrite", store => store.delete(TOKEN_NAME));
-  await chrome.storage.local.remove(LEGACY_TOKEN_KEY);
+  await clearLegacyToken();
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { LEGACY_TOKEN_KEY, loadToken, removeToken, saveToken };
+  module.exports = { LEGACY_TOKEN_KEY, clearLegacyToken, loadToken, removeToken, saveToken };
 }

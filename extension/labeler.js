@@ -203,8 +203,18 @@ async function decide(settings, token, repo, number) {
     await chrome.storage.local.set({ [TIMES_KEY]: times });
     return "settings-changed";
   }
-  await requestJSON(token, "POST", `/repos/${repo}/issues/${number}/labels`,
-    { labels: [settings.label] });
+  const path = `/repos/${repo}/issues/${number}/labels`;
+  const response = await request(token, "POST", path, { labels: [settings.label] });
+  if (!response.ok) {
+    if (response.status >= 400 && response.status < 500) {
+      // GitHub refused the request, so the label was not added, and it does
+      // not count. Otherwise a token that is not allowed to add labels
+      // would use up the cap. After any other failure, the label may have
+      // been added.
+      await chrome.storage.local.set({ [TIMES_KEY]: times });
+    }
+    throw new Error(`GitHub returned HTTP ${response.status} for POST ${path}.`);
+  }
   return "labeled";
 }
 
@@ -226,9 +236,13 @@ function isSettled(decision, settings) {
     Date.now() - decision.time < RECHECK;
 }
 
-// Decide what to do with one pull request that the content script reported.
-// candidate is {repo, number, agent}, where agent is the name of the agent
-// from the audit log, which is only used in the activity log.
+// Decide what to do with one pull request that the content script or the
+// poller reported. candidate is {repo, number, agent}, where agent is the
+// name of the agent from the audit log, which is only used in the activity
+// log. The poller adds the fingerprint of the settings that it read the
+// audit log for. If the settings are not those anymore, nothing is decided,
+// and the outcome is "settings-changed", so that the poller does not take
+// the pull request as handled.
 async function consider(candidate) {
   const { number } = candidate;
   if (typeof candidate.repo !== "string" || !REPO_RE.test(candidate.repo) ||
@@ -238,6 +252,10 @@ async function consider(candidate) {
   const settings = await loadSettings();
   validateSettings(settings);
   const repo = configuredRepo(settings, candidate.repo);
+  if (candidate.fingerprint !== undefined &&
+      (candidate.fingerprint !== fingerprint(settings) || repo === undefined)) {
+    return "settings-changed";
+  }
   if (settings.mode === "off" || repo === undefined) {
     return "ignored";
   }

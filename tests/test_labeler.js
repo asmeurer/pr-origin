@@ -342,6 +342,38 @@ test("a failed request still counts toward the daily cap", async () => {
   assert.equal(storage[labeler.TIMES_KEY].length, 1);
 });
 
+test("a request that GitHub refuses does not count toward the daily cap", async () => {
+  configure({});
+  storage[labeler.TIMES_KEY] = [Date.now() - 60 * 1000];
+  github.postStatus = 403;
+  await assert.rejects(labeler.consider(CANDIDATE), /HTTP 403 for POST/);
+  assert.equal(storage[labeler.TIMES_KEY].length, 1);
+});
+
+test("decides nothing when the settings are not the ones the poller read for", async () => {
+  configure({});
+  const print = labeler.fingerprint(storage[labeler.SETTINGS_KEY]);
+  for (const settings of [{ mode: "off" }, { mode: "dry-run" }, { repos: ["sympy/live"] }]) {
+    configure(settings);
+    assert.equal(
+      await labeler.consider({ ...CANDIDATE, fingerprint: print }), "settings-changed");
+  }
+  assert.deepEqual(requests, []);
+  assert.deepEqual(logged(), []);
+  configure({});
+  assert.equal(await labeler.consider({ ...CANDIDATE, fingerprint: print }), "labeled");
+});
+
+test("a page cannot say which settings its pull request is for", async () => {
+  configure({ mode: "dry-run" });
+  const response = await new Promise(resolve => {
+    labeler.handleMessage(
+      { type: "pr-origin-label", ...CANDIDATE, fingerprint: "other" },
+      { id: "extension-id" }, resolve);
+  });
+  assert.deepEqual(response, { outcome: "would-label" });
+});
+
 test("reports API failures", async () => {
   configure({});
   github.postStatus = 403;

@@ -88,18 +88,11 @@ test("does not put the token where content scripts can read it", async () => {
   assert.deepEqual(storage, {});
 });
 
-test("moves a token that version 0.3.0 stored", async () => {
+test("removes a token that version 0.3.0 stored, without using it", async () => {
   storage[tokens.LEGACY_TOKEN_KEY] = "old";
-  assert.equal(await tokens.loadToken(), "old");
+  await tokens.clearLegacyToken();
   assert.deepEqual(storage, {});
-  assert.equal(await tokens.loadToken(), "old");
-});
-
-test("a token that was saved later is kept over the one from version 0.3.0", async () => {
-  await tokens.saveToken("new");
-  storage[tokens.LEGACY_TOKEN_KEY] = "old";
-  assert.equal(await tokens.loadToken(), "new");
-  assert.deepEqual(storage, {});
+  assert.equal(await tokens.loadToken(), null);
 });
 
 test("saving a token removes the one from version 0.3.0", async () => {

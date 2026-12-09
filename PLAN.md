@@ -164,7 +164,10 @@ In the extension, which are built:
   profile, so it does not limit several owners together. The limit in
   sympy-bot, below, is the one that covers everyone.
 - A label is not added if labeling was turned off, or its settings were
-  changed, while the pull request was being checked.
+  changed, while the pull request was being checked. The last check is
+  right before the request that adds the label, so turning labeling off
+  applies from the next pull request. A request that is being sent at that
+  moment is not taken back.
 - Adding a label requires that the label already exists in the repository.
 
 In sympy-bot, which are not built:

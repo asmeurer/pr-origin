@@ -494,6 +494,27 @@ test("does not move on when labeling is turned off during a check", async () => 
   assert.notEqual(status().through, null);
 });
 
+for (const mode of ["off", "dry-run"]) {
+  test(`does not move on when labeling is set to ${mode} while the audit log is read`, async () => {
+    configure({ mode: "on" });
+    // The settings change before the first pull request is handled.
+    auditFor = () => {
+      configure({ mode });
+      return [[entry(13, AGENT), entry(12, AGENT)]];
+    };
+    await poller.poll();
+    assert.deepEqual(outcomes(), []);
+    assert.equal(status().through, null);
+    assert.equal(status().stopped, "settings-changed");
+    // When it is turned on again with the same settings, they are labeled.
+    auditFor = null;
+    auditPages = [[entry(13, AGENT), entry(12, AGENT)]];
+    configure({ mode: "on" });
+    await poller.poll();
+    assert.deepEqual(outcomes(), ["12 labeled", "13 labeled"]);
+  });
+}
+
 test("a repository that uses the last of the daily cap does not go first again", async () => {
   configure({ mode: "on", repos: ["sympy/sympy", "sympy/live"] });
   storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY - 1 },

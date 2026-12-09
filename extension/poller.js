@@ -124,7 +124,9 @@ async function reportEntries(repo, entries, status) {
       continue;
     }
     status.reported++;
-    const outcome = await enqueue({ repo, number: Number(match[2]), agent: summary.agent });
+    const outcome = await enqueue({
+      repo, number: Number(match[2]), agent: summary.agent, fingerprint: status.fingerprint,
+    });
     if (STOPPING_OUTCOMES.has(outcome)) {
       return outcome;
     }
