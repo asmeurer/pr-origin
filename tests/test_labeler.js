@@ -64,7 +64,7 @@ globalThis.fetch = async (url, options) => {
 
 const labeler = require("../extension/labeler.js");
 
-const CANDIDATE = { repo: "sympy/sympy", number: 7, agent: "claude-code" };
+const CANDIDATE = { repo: "sympy/sympy", number: 7, kind: "agent", agent: "claude-code" };
 
 function configure(settings, token = "secret-token") {
   storage[labeler.SETTINGS_KEY] = {
@@ -309,7 +309,30 @@ test("lists the labels that have to exist", () => {
   assert.deepEqual(labeler.agentLabels({ prefix: "agent:" }), [
     "agent:antigravity", "agent:claude-code", "agent:codex", "agent:copilot", "agent:devin",
     "agent:hermes-agent", "agent:instinct", "agent:opencode", "agent:pi", "agent:other",
+    "agent:unknown-cli", "agent:unknown-api",
   ]);
+});
+
+test("the GitHub CLI and the API without an agent's name get their own labels", async () => {
+  for (const [kind, label] of [["gh-cli", "agent:unknown-cli"], ["api", "agent:unknown-api"]]) {
+    storage = {};
+    configure({});
+    // The name of an agent is not used for these kinds.
+    for (const agent of [null, undefined, "", "claude-code"]) {
+      delete storage[labeler.decisionKey("sympy/sympy", 7)];
+      assert.deepEqual(await labelAdded({ ...CANDIDATE, kind, agent }), [label]);
+    }
+    assert.equal(storage[labeler.LOG_KEY][0].kind, kind);
+  }
+});
+
+test("only the kinds of clients that are reported are labeled", async () => {
+  configure({});
+  for (const kind of ["browser", "bot", "unknown", "constructor", "", null, undefined, 1]) {
+    await assert.rejects(
+      labeler.consider({ ...CANDIDATE, kind }), /Invalid pull request/, String(kind));
+  }
+  assert.deepEqual(requests, []);
 });
 
 test("skips pull requests that already have the label", async () => {

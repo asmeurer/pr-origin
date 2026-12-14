@@ -5,8 +5,10 @@
  *
  * The label says which agent it was, such as "agent:claude-code". It is the
  * label prefix from the options and one of the names in AGENT_LABEL_NAMES in
- * auditlog.js, or "other". A pull request gets one such label, and none if
- * it ever had one.
+ * auditlog.js, or "other". A pull request that was opened with the GitHub
+ * CLI or through the API, with nothing to say by which agent or person,
+ * gets "agent:unknown-cli" or "agent:unknown-api". A pull request gets one
+ * such label, and none if it ever had one.
  *
  * It is off unless it is turned on in the extension's options. In "dry-run"
  * mode it makes every check and records what it would have done, but changes
@@ -107,7 +109,7 @@ function configuredRepo(settings, repo) {
 // AGENT_OAUTH_APPS, and whenever decide() changes which of them are labeled.
 // The audit log is then read from the start date again, so that pull
 // requests that were passed over before are considered.
-const CLASSIFICATION_VERSION = 4;
+const CLASSIFICATION_VERSION = 5;
 
 // Decisions are made again, and the audit log is read from the start date
 // again, when any of these change. The cap is not one of them. It only
@@ -126,7 +128,7 @@ function isAgentLabel(name, settings) {
 
 // Every label that can be added, which all have to exist in a repository.
 function agentLabels(settings) {
-  return [...Object.keys(AGENT_LABEL_NAMES), OTHER_AGENT].map(name => settings.prefix + name);
+  return labelNames().map(name => settings.prefix + name);
 }
 
 async function request(token, method, path, body) {
@@ -283,17 +285,19 @@ function isSettled(decision, settings) {
 }
 
 // Decide what to do with one pull request that the content script or the
-// poller reported. candidate is {repo, number, agent}, where agent is the
-// name of the agent from the audit log. It decides which of the agent
-// labels is added, and is otherwise only shown in the activity log. The
+// poller reported. candidate is {repo, number, kind, agent}, where kind is
+// one of the REPORTED_KINDS and agent is the name of the agent from the
+// audit log, if it has one. They decide which of the agent labels is added,
+// and are otherwise only shown in the activity log. The
 // poller adds the fingerprint of the settings that it read the
 // audit log for. If the settings are not those anymore, nothing is decided,
 // and the outcome is "settings-changed", so that the poller does not take
 // the pull request as handled.
 async function consider(candidate) {
-  const { number } = candidate;
+  const { number, kind } = candidate;
   if (typeof candidate.repo !== "string" || !REPO_RE.test(candidate.repo) ||
-      !Number.isSafeInteger(number) || number <= 0) {
+      !Number.isSafeInteger(number) || number <= 0 ||
+      typeof kind !== "string" || !REPORTED_KINDS.has(kind)) {
     throw new Error(`Invalid pull request ${JSON.stringify(candidate)}.`);
   }
   const settings = await loadSettings();
@@ -312,9 +316,9 @@ async function consider(candidate) {
     return previous.outcome;
   }
   const token = await loadToken();
-  const label = settings.prefix + agentLabelName(candidate.agent);
+  const label = settings.prefix + labelName(kind, candidate.agent);
   const entry = {
-    repo, number, agent: String(candidate.agent ?? ""), label, mode: settings.mode,
+    repo, number, kind, agent: String(candidate.agent ?? ""), label, mode: settings.mode,
   };
   let outcome;
   try {
@@ -359,7 +363,9 @@ function handleMessage(message, sender, sendResponse) {
   if (message?.type !== "pr-origin-label" || sender.id !== chrome.runtime.id) {
     return false;
   }
-  enqueue({ repo: message.repo, number: message.number, agent: message.agent }).then(
+  enqueue({
+    repo: message.repo, number: message.number, kind: message.kind, agent: message.agent,
+  }).then(
     outcome => sendResponse({ outcome }),
     error => {
       sendResponse({ error: String(error) });

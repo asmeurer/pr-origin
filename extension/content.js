@@ -72,6 +72,7 @@ function report(key, entry) {
     type: "pr-origin-label",
     repo: match[1],
     number: Number(match[2]),
+    kind: summary.kind,
     agent: summary.agent,
   });
 }

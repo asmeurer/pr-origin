@@ -157,6 +157,7 @@ function describeAuth(entry) {
 // after a "_", as in "claude-code_2-1-341_agent". The label of an agent is
 // the label prefix from the options and its name here, such as
 // "agent:claude-code". Every other agent gets the label for OTHER_AGENT.
+// UNKNOWN_LABEL_NAMES, below, has the labels for when no agent is named.
 //
 // A label is only ever made from the names here. The name in the audit log
 // is chosen by the client, and can be any text.
@@ -210,11 +211,34 @@ function summarize(entry) {
   };
 }
 
+// The kinds of clients, other than agents, whose pull requests get a label,
+// and the name in the label for each. The audit log does not say whether an
+// agent or a person used these clients. They get a label because a pull
+// request that was not opened in a browser or the mobile app was most often
+// opened by an agent: one that drives a version of the GitHub CLI from
+// before it said so, or one that uses the API itself.
+const UNKNOWN_LABEL_NAMES = {
+  "gh-cli": "unknown-cli",
+  api: "unknown-api",
+};
+
 // Pull requests opened by these kinds of clients are reported to the
 // background service worker. It adds a label to them on GitHub, if that is
 // turned on in the extension's options. See labeler.js, and increase its
 // CLASSIFICATION_VERSION when this or classify() changes what is reported.
-const REPORTED_KINDS = new Set(["agent"]);
+const REPORTED_KINDS = new Set(["agent", ...Object.keys(UNKNOWN_LABEL_NAMES)]);
+
+// The name in the label for a pull request, from the kind of client that
+// opened it, which has to be one of the REPORTED_KINDS, and for an agent,
+// its name in the audit log.
+function labelName(kind, agent) {
+  return Object.hasOwn(UNKNOWN_LABEL_NAMES, kind) ? UNKNOWN_LABEL_NAMES[kind] : agentLabelName(agent);
+}
+
+// Every name that a label can have.
+function labelNames() {
+  return [...Object.keys(AGENT_LABEL_NAMES), OTHER_AGENT, ...Object.values(UNKNOWN_LABEL_NAMES)];
+}
 const PR_KEY_RE = /^pr:https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/;
 
 function parseEntries(doc) {
@@ -278,7 +302,7 @@ async function fetchPage(org, query, after) {
 if (typeof module !== "undefined") {
   module.exports = {
     AGENT_LABEL_NAMES, AuditLogError, ENTRY_FIELDS, OTHER_AGENT, PR_URL_RE,
-    REPORTED_KINDS, agentLabelName, classify, entryKey, isoTime, prNumber,
-    recordFor, recordKey, summarize,
+    REPORTED_KINDS, UNKNOWN_LABEL_NAMES, agentLabelName, classify, entryKey,
+    isoTime, labelName, labelNames, prNumber, recordFor, recordKey, summarize,
   };
 }

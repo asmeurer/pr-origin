@@ -115,10 +115,12 @@ Confirm access there, then reload the page.
 
 The extension can also add a label on GitHub to the pull requests that the
 audit log shows were opened by an AI agent, so that a bot without access to
-the audit log can act on them. Those are the pull requests of the `agent`
-kind [below](#classification): the ones opened by an agent driving the
-GitHub CLI, and the ones opened with a token for an OAuth app that is known
-to be an agent's. This is off by default.
+the audit log can act on them. Those are the pull requests of the `agent`,
+`gh-cli`, and `api` kinds [below](#classification): the ones opened by an
+agent driving the GitHub CLI, the ones opened with a token for an OAuth app
+that is known to be an agent's, and the ones opened with the GitHub CLI or
+another client of the API where nothing names an agent. This is off by
+default.
 
 The label says which agent it was. It is a prefix, `agent:` unless it is
 changed in the options, and the name of the agent:
@@ -134,7 +136,16 @@ changed in the options, and the name of the agent:
 | `agent:instinct`    | none; known by its OAuth app                   |
 | `agent:opencode`    | `opencode`                                     |
 | `agent:pi`          | `pi`                                           |
-| `agent:other`       | everything else                                |
+| `agent:other`       | every other name                               |
+| `agent:unknown-cli` | none; opened with the GitHub CLI               |
+| `agent:unknown-api` | none; opened by another client of the API      |
+
+The last two are for pull requests where the audit log names no agent. It
+does not say whether an agent or a person used the client. Versions of the
+GitHub CLI from before 2.89 never name the agent, and other clients of the
+API rarely do, so most of these pull requests are opened by agents too, but
+some are opened by a person who runs `gh pr create` by hand. Pull requests
+opened in a browser or the mobile app, or by a bot account, get no label.
 
 A name in the audit log can have more after a `_`, such as a version. The
 names are in `AGENT_LABEL_NAMES` in `extension/auditlog.js`. A label is only

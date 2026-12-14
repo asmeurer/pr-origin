@@ -66,7 +66,22 @@ test("every other name is an other agent", () => {
 });
 
 test("every name for a label is a short plain one", () => {
-  for (const name of [...Object.keys(auditlog.AGENT_LABEL_NAMES), auditlog.OTHER_AGENT]) {
+  assert.equal(auditlog.labelNames().length, 12);
+  assert.equal(new Set(auditlog.labelNames()).size, 12);
+  for (const name of auditlog.labelNames()) {
     assert.match(name, /^[a-z0-9-]{1,30}$/);
   }
+});
+
+test("the GitHub CLI and the API without an agent's name have their own label names", () => {
+  assert.equal(auditlog.labelName("gh-cli", null), "unknown-cli");
+  assert.equal(auditlog.labelName("api", null), "unknown-api");
+  assert.equal(auditlog.labelName("agent", "codex"), "codex");
+  assert.equal(auditlog.labelName("agent", null), "other");
+  // The name of a property that every object has is not a kind.
+  assert.equal(auditlog.labelName("constructor", "pi"), "pi");
+  assert.deepEqual([...auditlog.REPORTED_KINDS].sort(), ["agent", "api", "gh-cli"]);
+  const cli = { user_agent: "GitHub CLI 2.45.0", programmatic_access_type: "OAuth access token" };
+  assert.equal(auditlog.summarize(cli).kind, "gh-cli");
+  assert.equal(auditlog.summarize({ ...cli, user_agent: "curl/8.7.1" }).kind, "api");
 });

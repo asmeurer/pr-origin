@@ -136,8 +136,11 @@ No single measure is enough, so there are four.
      GitHub is add a label to the pull requests that the audit log shows were
      opened by an agent. The label says which agent, such as
      `agent:claude-code`, or `agent:other` for an agent that has no label of
-     its own. It does that with a fine-grained token that can only write to
-     the pull requests of that repository.
+     its own. Since 2026-12-14, a pull request that was opened with the
+     GitHub CLI or by another client of the API, where the audit log names
+     no agent, gets `agent:unknown-cli` or `agent:unknown-api`. It does that
+     with a fine-grained token that can only write to the pull requests of
+     that repository.
    - The **actor** is sympy-bot. When a label that starts with `agent:` is
      added, it posts a comment that explains the policy and closes the pull
      request. It needs no new secret, and never sees the audit log. The
@@ -207,7 +210,7 @@ In sympy-bot, which are not built:
 | Extension checks the audit log on a timer           | Built, runs when labeling is not off          |
 | Dry run on `sympy/sympy`                            | Ran from 2026-12-08 to 2026-12-14             |
 | Adding a label for real                             | Done: 286 pull requests on 2026-12-14         |
-| The ten `agent:` labels in `sympy/sympy`            | Created on 2026-12-14                         |
+| The twelve `agent:` labels in `sympy/sympy`         | Created on 2026-12-14                         |
 | sympy-bot closes labeled pull requests              | Not built                                     |
 | sympy-bot closes pull requests with a 🤖 title      | Not built                                     |
 | New `AGENTS.md` text                                | Not written                                   |
@@ -260,7 +263,16 @@ What has been checked in a real browser:
 
 ## Decisions to make
 
-- **What the rule covers.** Either only pull requests that are tagged as
+- **What the rule covers.** Decided on 2026-12-14 for the labels: every
+  pull request that was not opened in a browser or the GitHub mobile app, or
+  by a bot account, gets a label. The ones where the audit log names no
+  agent get `agent:unknown-cli` or `agent:unknown-api`. Of the 1,461 pull
+  requests from 2026-06-18 to 2026-12-14, that is 203 and 92, next to 287
+  that name an agent. These two labels are also on pull requests of people
+  who ran `gh pr create` by hand, so what sympy-bot does for them is still
+  to decide. It can treat them differently from the labels that name an
+  agent, because they have their own names. The choice was between only
+  pull requests that are tagged as
   opened by an agent, or every pull request that was not opened in a browser
   or the GitHub mobile app. The tag is reported by the client, and is absent
   from old versions of the GitHub CLI and from other clients. The type of

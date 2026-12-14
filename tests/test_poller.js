@@ -179,7 +179,7 @@ test("does nothing with the default settings", async () => {
 
 test("reads the audit log from the start date and reports the agents", async () => {
   configure({});
-  auditPages = [[entry(12, AGENT), entry(11, BROWSER), entry(10, "GitHub CLI 2.95.0")]];
+  auditPages = [[entry(12, AGENT), entry(11, BROWSER), { ...entry(10, AGENT), actor_is_bot: "true" }]];
   const before = Date.now();
   await poller.poll();
   assert.deepEqual(searches, [{
@@ -200,12 +200,30 @@ test("reports an agent that is known by its OAuth app", async () => {
   const viaApp = id => ({
     ...entry(id === "3472212" ? 12 : 11, "Go-http-client/2.0"), oauth_application_id: id,
   });
-  // The same user agent with a token for another app is not reported.
+  // The same user agent with a token for another app is not known to be
+  // that agent.
   auditPages = [[viaApp("3472212"), viaApp("999")]];
   await poller.poll();
-  assert.deepEqual(outcomes(), ["12 would-label"]);
-  assert.equal(storage[labeler.LOG_KEY][0].agent, "instinct");
-  assert.equal(storage[labeler.LOG_KEY][0].label, "agent:instinct");
+  assert.deepEqual(outcomes(), ["11 would-label", "12 would-label"]);
+  const log = Object.fromEntries(storage[labeler.LOG_KEY].map(row => [row.number, row]));
+  assert.equal(log[12].agent, "instinct");
+  assert.equal(log[12].label, "agent:instinct");
+  assert.equal(log[11].label, "agent:unknown-api");
+});
+
+test("reports the GitHub CLI and the API when they do not name an agent", async () => {
+  configure({});
+  auditPages = [[
+    entry(13, "GitHub CLI 2.45.0"), entry(12, "curl/8.7.1"), entry(11, BROWSER),
+    entry(10, "GitHub CLI 2.95.0 Agent/codex"),
+  ]];
+  await poller.poll();
+  assert.deepEqual(outcomes(), ["10 would-label", "12 would-label", "13 would-label"]);
+  const labels = Object.fromEntries(storage[labeler.LOG_KEY].map(row => [row.number, row.label]));
+  assert.deepEqual(labels, {
+    10: "agent:codex", 12: "agent:unknown-api", 13: "agent:unknown-cli",
+  });
+  assert.equal(status().reported, 3);
 });
 
 test("closes the audit log reader when it is done", async () => {
