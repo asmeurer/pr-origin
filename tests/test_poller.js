@@ -261,6 +261,26 @@ test("starts over from the start date when the classification changed", async ()
   assert.ok(searches[0].query.endsWith(`created:>=${SINCE}T00:00:00Z`));
 });
 
+test("labels what an earlier version skipped as closed", async () => {
+  configure({ mode: "on" });
+  const settings = storage[labeler.SETTINGS_KEY];
+  // What version 0.4.9 kept: its place in the audit log, and its decision
+  // not to label a pull request that was closed.
+  const before = JSON.stringify([settings.mode, settings.prefix, settings.since, 3]);
+  storage[poller.POLL_KEY] = { "sympy/sympy": {
+    checked: Date.now() - 60 * 1000, through: Date.now() - 60 * 1000, fingerprint: before,
+    seen: 1, reported: 1, stopped: null, error: null,
+  } };
+  storage[labeler.decisionKey("sympy/sympy", 12)] = {
+    outcome: "closed", time: Date.now() - 60 * 1000, label: "agent:claude-code",
+    fingerprint: before,
+  };
+  auditPages = [[entry(12, AGENT)]];
+  await poller.poll();
+  assert.ok(searches[0].query.endsWith(`created:>=${SINCE}T00:00:00Z`));
+  assert.deepEqual(outcomes(), ["12 labeled"]);
+});
+
 test("starts over from the start date when the settings change", async () => {
   configure({});
   auditPages = [[entry(12, AGENT)]];
