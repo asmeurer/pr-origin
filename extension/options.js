@@ -113,10 +113,16 @@ async function showPolling() {
   document.getElementById("polling").replaceChildren(...items);
 }
 
+// The prefix as it is entered. A space at its end is part of it, as in
+// "agent: ", so only the start is trimmed.
+function enteredPrefix() {
+  return fields.prefix.value.trimStart();
+}
+
 // List the labels that have to exist, for the prefix that is entered.
 function showLabels() {
   document.getElementById("labels").textContent =
-    agentLabels({ prefix: fields.prefix.value.trim() }).join(", ");
+    agentLabels({ prefix: enteredPrefix() }).map(label => JSON.stringify(label)).join(", ");
 }
 
 fields.prefix.addEventListener("input", showLabels);
@@ -126,7 +132,7 @@ form.addEventListener("submit", async event => {
   const settings = {
     mode: fields.mode.value,
     repos: fields.repos.value.split(/\s+/).filter(Boolean),
-    prefix: fields.prefix.value.trim(),
+    prefix: enteredPrefix(),
     since: fields.since.value,
   };
   const token = fields.token.value.trim();

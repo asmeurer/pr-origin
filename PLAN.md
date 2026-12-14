@@ -281,6 +281,11 @@ What has been checked in a real browser:
   until the owner does. The extension's toolbar button shows a "!".
 - **The audit log page is undocumented.** It can change without notice, and
   the extension stops finding entries when it does.
+- **A label that is added by hand at the same moment is not seen.** The
+  extension reads the labels of a pull request and then adds its own, and
+  GitHub has no way to add a label only if none is there. A maintainer who
+  adds an `agent:` label in the seconds between the two leaves the pull
+  request with both.
 - **How late events can appear in the audit log is not known.** Each check
   reads the previous six hours again. An event that appears later than that
   is missed.
