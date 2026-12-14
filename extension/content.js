@@ -355,6 +355,14 @@ function pageItems() {
   return items;
 }
 
+// What the label in the page says the agent is: its name in
+// AGENT_LABEL_NAMES, or for an agent that is not there, its name in the audit
+// log without what follows a "_", such as a version.
+function agentText(agent) {
+  const name = agentLabelName(agent);
+  return name === OTHER_AGENT ? String(agent).split("_")[0] : name;
+}
+
 function labelFor(item, record) {
   if (record === undefined || (record.missing && !record.final)) {
     return null;
@@ -380,10 +388,9 @@ function labelFor(item, record) {
     return null;
   }
   const summary = summarize(record.entry);
-  // Claude Code appends its version, as in "claude-code_2-1-278_agent". The
-  // "browser" and "mobile" kinds get no label.
+  // The "browser" and "mobile" kinds get no label.
   const text = {
-    agent: `agent: ${summary.agent?.split("_")[0]}`,
+    agent: `agent: ${agentText(summary.agent)}`,
     "gh-cli": "GitHub CLI",
     api: "API",
     bot: "bot",

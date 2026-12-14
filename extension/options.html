@@ -35,8 +35,8 @@
 
 <h2>Label pull requests opened by AI agents</h2>
 <p>
-  When the audit log shows that a pull request was opened by an AI agent
-  driving the GitHub CLI, add a label to it on GitHub. While this is not off,
+  When the audit log shows that a pull request was opened by an AI agent,
+  add a label to it on GitHub that says which agent. While this is not off,
   the extension checks the audit log for new pull requests every
   <span id="poll-minutes"></span> minutes, as long as Chrome is running and
   signed in to GitHub as an owner of the organization.
@@ -54,9 +54,11 @@
     <span class="hint">one OWNER/REPO per line, such as sympy/sympy; others are never labeled</span></label>
   <textarea id="repos" rows="3"></textarea>
 
-  <label for="label">Label
-    <span class="hint">must already exist in each repository, except for a dry run</span></label>
-  <input type="text" id="label">
+  <label for="prefix">Label prefix
+    <span class="hint">a label is this and the name of the agent; every label
+      has to exist in each repository already, except for a dry run</span></label>
+  <input type="text" id="prefix">
+  <p class="hint">The labels: <span id="labels"></span></p>
 
   <label for="since">Start date
     <span class="hint">pull requests opened before this day (UTC) are never labeled</span></label>
@@ -94,6 +96,7 @@
   <tbody id="log"></tbody>
 </table>
 
+<script src="auditlog.js"></script>
 <script src="token.js"></script>
 <script src="labeler.js"></script>
 <script src="poller.js"></script>

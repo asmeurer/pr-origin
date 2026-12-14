@@ -52,7 +52,8 @@ globalThis.fetch = async (url, options) => {
     const page = Number(new URL(url).searchParams.get("page"));
     return respond(200, github.eventPages[page - 1] ?? []);
   }
-  if (options.method === "GET" && path === "/repos/sympy/sympy/labels/opened-by-agent") {
+  if (options.method === "GET" && path.startsWith("/repos/sympy/sympy/labels/")) {
+    github.labelsAsked.push(decodeURIComponent(path.split("/").at(-1)));
     return github.labelExists ? respond(200, {}) : respond(404, {});
   }
   if (options.method === "POST" && path === "/repos/sympy/sympy/issues/7/labels") {
@@ -67,7 +68,7 @@ const CANDIDATE = { repo: "sympy/sympy", number: 7, agent: "claude-code" };
 
 function configure(settings, token = "secret-token") {
   storage[labeler.SETTINGS_KEY] = {
-    mode: "on", label: "opened-by-agent", repos: ["sympy/sympy"], since: "2026-12-01",
+    mode: "on", prefix: "agent:", repos: ["sympy/sympy"], since: "2026-12-01",
     ...settings,
   };
   storedToken = token;
@@ -89,6 +90,7 @@ beforeEach(() => {
     pull: { state: "open", created_at: "2026-12-05T10:00:00Z", labels: [] },
     eventPages: [[]],
     labelExists: true,
+    labelsAsked: [],
     postStatus: 200,
   };
 });
@@ -117,7 +119,10 @@ test("adds the label when the mode is on", async () => {
   assert.equal(await labeler.consider(CANDIDATE), "labeled");
   assert.equal(posts().length, 1);
   assert.equal(posts()[0].path, "/repos/sympy/sympy/issues/7/labels");
-  assert.deepEqual(JSON.parse(posts()[0].options.body), { labels: ["opened-by-agent"] });
+  assert.deepEqual(JSON.parse(posts()[0].options.body), { labels: ["agent:claude-code"] });
+  // It checked that this label exists, and not another one.
+  assert.deepEqual(github.labelsAsked, ["agent:claude-code"]);
+  assert.equal(storage[labeler.LOG_KEY][0].label, "agent:claude-code");
   assert.equal(posts()[0].options.headers.Authorization, "Bearer secret-token");
   assert.deepEqual(logged(), ["labeled"]);
 });
@@ -257,11 +262,83 @@ test("skips pull requests opened before the start date", async () => {
   assert.equal(posts().length, 0);
 });
 
+// The label that was added to the pull request for a candidate.
+async function labelAdded(candidate) {
+  assert.equal(await labeler.consider(candidate), "labeled");
+  return JSON.parse(posts().at(-1).options.body).labels;
+}
+
+test("the label is for the agent, whatever version it reports", async () => {
+  configure({});
+  assert.deepEqual(
+    await labelAdded({ ...CANDIDATE, agent: "claude-code_2-1-341_agent" }), ["agent:claude-code"]);
+});
+
+test("the names that one agent goes by get the same label", async () => {
+  for (const agent of ["copilot-cli", "github_copilot_vscode_agent"]) {
+    storage = {};
+    configure({});
+    assert.deepEqual(await labelAdded({ ...CANDIDATE, agent }), ["agent:copilot"]);
+  }
+});
+
+test("an agent that has no label of its own gets the one for other agents", async () => {
+  for (const agent of ["gemini-cli", "claude-codex", "pixel", "", null, undefined,
+                       "constructor", "x\"><img src=x>", "claude-code\nagent:codex"]) {
+    storage = {};
+    configure({});
+    assert.deepEqual(await labelAdded({ ...CANDIDATE, agent }), ["agent:other"]);
+  }
+});
+
+test("the label starts with the prefix from the options", async () => {
+  configure({ prefix: "opened by: " });
+  assert.deepEqual(await labelAdded(CANDIDATE), ["opened by: claude-code"]);
+});
+
+test("the activity log has the label that a dry run would add", async () => {
+  configure({ mode: "dry-run" });
+  await labeler.consider({ ...CANDIDATE, agent: "antigravity" });
+  assert.equal(storage[labeler.LOG_KEY][0].label, "agent:antigravity");
+});
+
+test("lists the labels that have to exist", () => {
+  assert.deepEqual(labeler.agentLabels({ prefix: "agent:" }), [
+    "agent:antigravity", "agent:claude-code", "agent:codex", "agent:copilot", "agent:devin",
+    "agent:hermes-agent", "agent:instinct", "agent:opencode", "agent:pi", "agent:other",
+  ]);
+});
+
 test("skips pull requests that already have the label", async () => {
   configure({});
-  github.pull.labels = [{ name: "Opened-By-Agent" }];
+  github.pull.labels = [{ name: "Agent:Claude-Code" }];
   assert.equal(await labeler.consider(CANDIDATE), "already-labeled");
   assert.equal(posts().length, 0);
+});
+
+test("skips pull requests that have the label of another agent", async () => {
+  configure({});
+  github.pull.labels = [{ name: "agent:other" }];
+  assert.equal(await labeler.consider(CANDIDATE), "already-labeled");
+  assert.equal(posts().length, 0);
+});
+
+test("labels that only look like agent labels do not count", async () => {
+  configure({});
+  github.pull.labels = [{ name: "agentscan:mixed-signals" }, { name: "agent" }];
+  github.eventPages = [[{ event: "labeled", label: { name: "agentscan:mixed-signals" } }]];
+  assert.equal(await labeler.consider(CANDIDATE), "labeled");
+});
+
+test("does not add a second label when the agent's label changes", async () => {
+  configure({});
+  // It was labeled before its agent had a label of its own.
+  storage[labeler.decisionKey("sympy/sympy", 7)] = {
+    outcome: "labeled", time: Date.now() - 30 * 24 * 60 * 60 * 1000,
+    label: "agent:other", fingerprint: "an earlier one",
+  };
+  assert.equal(await labeler.consider(CANDIDATE), "labeled");
+  assert.deepEqual(requests, []);
 });
 
 test("does not add back a label that was removed", async () => {
@@ -270,7 +347,7 @@ test("does not add back a label that was removed", async () => {
   github.eventPages = [
     filler,
     [{ event: "labeled", label: { name: "bug" } },
-     { event: "unlabeled", label: { name: "opened-by-agent" } }],
+     { event: "unlabeled", label: { name: "agent:codex" } }],
   ];
   assert.equal(await labeler.consider(CANDIDATE), "label-history");
   assert.equal(posts().length, 0);
@@ -285,7 +362,7 @@ test("ignores the history of other labels", async () => {
 test("requires the label to exist in the repository", async () => {
   configure({});
   github.labelExists = false;
-  await assert.rejects(labeler.consider(CANDIDATE), /has no label named/);
+  await assert.rejects(labeler.consider(CANDIDATE), /has no label named "agent:claude-code"/);
   assert.equal(posts().length, 0);
   assert.deepEqual(logged(), ["error"]);
 });

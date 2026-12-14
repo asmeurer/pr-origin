@@ -152,6 +152,43 @@ function describeAuth(entry) {
   return `${accessType} (OAuth app ${appId})`;
 }
 
+// The agents that have a label of their own, and for each one, the names
+// that the audit log has for it. A name in the audit log can also have more
+// after a "_", as in "claude-code_2-1-341_agent". The label of an agent is
+// the label prefix from the options and its name here, such as
+// "agent:claude-code". Every other agent gets the label for OTHER_AGENT.
+//
+// A label is only ever made from the names here. The name in the audit log
+// is chosen by the client, and can be any text.
+//
+// A label has to exist in a repository before it is added. So when an agent
+// is added here, create its label in the repositories that are labeled.
+const AGENT_LABEL_NAMES = {
+  antigravity: ["antigravity"],
+  "claude-code": ["claude-code"],
+  codex: ["codex"],
+  copilot: ["copilot-cli", "github_copilot_vscode"],
+  devin: ["devin"],
+  "hermes-agent": ["hermes-agent"],
+  instinct: ["instinct"],
+  opencode: ["opencode"],
+  pi: ["pi"],
+};
+const OTHER_AGENT = "other";
+
+// The name in the label for an agent, from its name in the audit log, which
+// is what agentName() returns.
+function agentLabelName(agent) {
+  if (typeof agent === "string") {
+    for (const [name, aliases] of Object.entries(AGENT_LABEL_NAMES)) {
+      if (aliases.some(alias => agent === alias || agent.startsWith(`${alias}_`))) {
+        return name;
+      }
+    }
+  }
+  return OTHER_AGENT;
+}
+
 // The name of the agent that an audit log entry is from, or null.
 function agentName(entry) {
   const agent = AGENT_RE.exec(entry.user_agent || "");
@@ -240,7 +277,8 @@ async function fetchPage(org, query, after) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    AuditLogError, ENTRY_FIELDS, PR_URL_RE, REPORTED_KINDS, classify,
-    entryKey, isoTime, prNumber, recordFor, recordKey, summarize,
+    AGENT_LABEL_NAMES, AuditLogError, ENTRY_FIELDS, OTHER_AGENT, PR_URL_RE,
+    REPORTED_KINDS, agentLabelName, classify, entryKey, isoTime, prNumber,
+    recordFor, recordKey, summarize,
   };
 }

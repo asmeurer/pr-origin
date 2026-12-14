@@ -132,7 +132,7 @@ poller.setPollPageDelay(0);
 
 function configure(settings) {
   storage[labeler.SETTINGS_KEY] = {
-    mode: "dry-run", label: "opened-by-agent", repos: ["sympy/sympy"], since: SINCE,
+    mode: "dry-run", prefix: "agent:", repos: ["sympy/sympy"], since: SINCE,
     ...settings,
   };
   storedToken = "secret-token";
@@ -205,6 +205,7 @@ test("reports an agent that is known by its OAuth app", async () => {
   await poller.poll();
   assert.deepEqual(outcomes(), ["12 would-label"]);
   assert.equal(storage[labeler.LOG_KEY][0].agent, "instinct");
+  assert.equal(storage[labeler.LOG_KEY][0].label, "agent:instinct");
 });
 
 test("closes the audit log reader when it is done", async () => {
@@ -253,7 +254,7 @@ test("starts over from the start date when the classification changed", async ()
   // kept, with the same settings.
   const settings = storage[labeler.SETTINGS_KEY];
   storage[poller.POLL_KEY]["sympy/sympy"].fingerprint =
-    JSON.stringify([settings.mode, settings.label, settings.since]);
+    JSON.stringify([settings.mode, settings.prefix, settings.since, 2]);
   storage[poller.POLL_KEY]["sympy/sympy"].through = Date.now();
   searches = [];
   await poller.poll();

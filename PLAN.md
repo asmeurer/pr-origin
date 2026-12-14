@@ -133,16 +133,26 @@ No single measure is enough, so there are four.
    - The **reader** is this extension, in the browser of an organization
      owner. It reads the audit log with the session that the browser already
      has, so no credential is copied anywhere. The only thing that it does on
-     GitHub is add a label, `opened-by-agent`, to the pull requests that the
-     audit log shows were opened by an agent. It does that with a
-     fine-grained token that can only write to the pull requests of that
-     repository.
-   - The **actor** is sympy-bot. When the label is added, it posts a comment
-     that explains the policy and closes the pull request. It needs no new
-     secret, and never sees the audit log.
+     GitHub is add a label to the pull requests that the audit log shows were
+     opened by an agent. The label says which agent, such as
+     `agent:claude-code`, or `agent:other` for an agent that has no label of
+     its own. It does that with a fine-grained token that can only write to
+     the pull requests of that repository.
+   - The **actor** is sympy-bot. When a label that starts with `agent:` is
+     added, it posts a comment that explains the policy and closes the pull
+     request. It needs no new secret, and never sees the audit log. The
+     label is also how it knows which agent to name in the comment.
 
-   A maintainer can add the same label by hand, which is how pull requests
+   A maintainer can add one of the labels by hand, which is how pull requests
    that the audit log does not catch can be handled.
+
+   The labels were a single one, `opened-by-agent`, until 2026-12-14. One
+   label for each agent was chosen so that the bot can say which agent it
+   was without a second way to pass that from the extension. The names in
+   the labels are a fixed list, the README has it, because the name in the
+   audit log is chosen by the client. An agent that is not in the list has
+   to be added to it, and its label created, before it gets a label of its
+   own.
 
 Enforcement from the audit log is eventual, not immediate. A pull request is
 labeled when a browser with the extension is next running, which can be hours
@@ -157,9 +167,10 @@ In the extension, which are built:
 - Only the listed repositories, and only pull requests opened on or after a
   start date.
 - Closed and merged pull requests are skipped.
-- A label is never added twice. A pull request that the label was ever added
-  to or removed from is skipped, so the label stays off when a maintainer
-  removes it, even when several owners run the extension.
+- A label is never added twice. A pull request that any `agent:` label was
+  ever added to or removed from is skipped, so the label stays off when a
+  maintainer removes it or replaces it with another, even when several
+  owners run the extension, and when the label for its agent changes.
 - At most 25 labels in any 24 hours. This is counted in each browser
   profile, so it does not limit several owners together. The limit in
   sympy-bot, below, is the one that covers everyone.
@@ -191,7 +202,7 @@ In sympy-bot, which are not built:
 | Extension checks the audit log on a timer           | Built, runs when labeling is not off          |
 | Dry run on `sympy/sympy`                            | Running since 2026-12-08                      |
 | Adding a label for real                             | Never done; only tested against a mocked API  |
-| `opened-by-agent` label in `sympy/sympy`            | Not created                                   |
+| The ten `agent:` labels in `sympy/sympy`            | Not created                                   |
 | sympy-bot closes labeled pull requests              | Not built                                     |
 | sympy-bot closes pull requests with a 🤖 title      | Not built                                     |
 | New `AGENTS.md` text                                | Not written                                   |
@@ -221,13 +232,14 @@ What has been checked in a real browser:
 3. Make the decisions below.
 4. Write the policy and the new `AGENTS.md` text, and discuss them in the
    project.
-5. Add to sympy-bot: closing on the label, and closing on a 🤖 title.
+5. Add to sympy-bot: closing on a label that starts with `agent:`, and
+   closing on a 🤖 title.
 6. Extend the classification: count the API clients that name themselves as
    agents, and decide which `Agent/` names are reliable enough to act on.
    The first OAuth app of an agent, 3472212, which is taken to be Instinct,
    is classified as an agent since 2026-12-14. It opened 7 of the 145 pull
    requests of December 8 to 14.
-7. Create the label, enter a token in the extension, and turn labeling on,
+7. Create the labels, enter a token in the extension, and turn labeling on,
    with a start date that is the day the policy takes effect.
 
 ## Decisions to make

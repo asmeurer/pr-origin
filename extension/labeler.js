@@ -1,6 +1,12 @@
 /*
- * Add a label on GitHub to the pull requests that the content script reports
- * as opened by an AI agent. This runs in the background service worker.
+ * Add a label on GitHub to the pull requests that the content script and the
+ * poller report as opened by an AI agent. This runs in the background
+ * service worker.
+ *
+ * The label says which agent it was, such as "agent:claude-code". It is the
+ * label prefix from the options and one of the names in AGENT_LABEL_NAMES in
+ * auditlog.js, or "other". A pull request gets one such label, and none if
+ * it ever had one.
  *
  * It is off unless it is turned on in the extension's options. In "dry-run"
  * mode it makes every check and records what it would have done, but changes
@@ -15,6 +21,12 @@
  */
 "use strict";
 
+if (typeof module !== "undefined") {
+  // Under Node.js, for the tests. The service worker and the options page
+  // load auditlog.js before this file, which makes its names global.
+  Object.assign(globalThis, require("./auditlog.js"));
+}
+
 const API = "https://api.github.com";
 const SETTINGS_KEY = "labeling";
 const LOG_KEY = "labelingLog";
@@ -25,7 +37,8 @@ const TIMES_KEY = "labelingTimes";
 const MODES = ["off", "dry-run", "on"];
 const DEFAULT_SETTINGS = {
   mode: "off",
-  label: "opened-by-agent",
+  // What the labels start with. The rest is the name of the agent.
+  prefix: "agent:",
   // "OWNER/REPO" names. Pull requests in other repositories are ignored.
   repos: [],
   // "YYYY-MM-DD". Pull requests opened before this day (UTC) are ignored.
@@ -61,8 +74,8 @@ function validateSettings(settings) {
   if (!MODES.includes(settings.mode)) {
     throw new Error(`Unknown labeling mode ${JSON.stringify(settings.mode)}.`);
   }
-  if (!settings.label.trim()) {
-    throw new Error("The label name is empty.");
+  if (typeof settings.prefix !== "string" || !settings.prefix.trim()) {
+    throw new Error("The label prefix is empty.");
   }
   for (const repo of settings.repos) {
     if (!REPO_RE.test(repo)) {
@@ -87,17 +100,25 @@ function configuredRepo(settings, repo) {
 // which pull requests are reported, such as when an OAuth app is added to
 // AGENT_OAUTH_APPS. The audit log is then read from the start date again,
 // so that pull requests that were passed over before are considered.
-const CLASSIFICATION_VERSION = 2;
+const CLASSIFICATION_VERSION = 3;
 
 // Decisions are made again, and the audit log is read from the start date
 // again, when any of these change.
 function fingerprint(settings) {
   return JSON.stringify(
-    [settings.mode, settings.label, settings.since, CLASSIFICATION_VERSION]);
+    [settings.mode, settings.prefix, settings.since, CLASSIFICATION_VERSION]);
 }
 
-function sameLabel(a, b) {
-  return a.toLowerCase() === b.toLowerCase();
+// Whether a label is one of the agent labels, whichever agent it is for.
+// GitHub does not distinguish the case of label names.
+function isAgentLabel(name, settings) {
+  return typeof name === "string" &&
+    name.toLowerCase().startsWith(settings.prefix.toLowerCase());
+}
+
+// Every label that can be added, which all have to exist in a repository.
+function agentLabels(settings) {
+  return [...Object.keys(AGENT_LABEL_NAMES), OTHER_AGENT].map(name => settings.prefix + name);
 }
 
 async function request(token, method, path, body) {
@@ -124,15 +145,16 @@ async function requestJSON(token, method, path, body) {
   return response.json();
 }
 
-// Whether the label was ever added to or removed from the pull request. A
-// label that someone removed is not added again, and neither is one whose
-// consequences have already played out.
-async function hasLabelHistory(token, repo, number, label) {
+// Whether an agent label was ever added to or removed from the pull request.
+// A label that someone removed is not added again, under any agent's name,
+// and neither is one whose consequences have already played out.
+async function hasLabelHistory(token, repo, number, settings) {
   for (let page = 1; ; page++) {
     const events = await requestJSON(token, "GET",
       `/repos/${repo}/issues/${number}/events?per_page=${EVENTS_PER_PAGE}&page=${page}`);
     for (const event of events) {
-      if (["labeled", "unlabeled"].includes(event.event) && sameLabel(event.label.name, label)) {
+      if (["labeled", "unlabeled"].includes(event.event) &&
+          isAgentLabel(event.label?.name, settings)) {
         return true;
       }
     }
@@ -161,21 +183,23 @@ async function recentLabelTimes() {
   return times.filter(time => Date.now() - time < LABEL_DAY);
 }
 
-// Return what is done with a pull request, and do it. The outcomes are
+// Return what is done with a pull request, and do it. label is the label
+// for its agent. The outcomes are
 //
 //   labeled            the label was added
 //   would-label        the label would have been added, in dry-run mode
 //   closed             the pull request is closed or merged
 //   before-start-date  it was opened before the start date
-//   already-labeled    it has the label
-//   label-history      the label was added to it or removed from it before
+//   already-labeled    it has an agent label, for this agent or another
+//   label-history      an agent label was added to it or removed from it
+//                      before
 //   daily-cap          MAX_LABELS_PER_DAY labels were added in the last day
 //   settings-changed   the settings were changed while it was being checked
 //
 // Every request is one that the "Pull requests" permission of a fine-grained
 // token covers. The labels and events are requested as those of an issue,
 // because that is the only form the API has them in.
-async function decide(settings, token, repo, number) {
+async function decide(settings, token, repo, number, label) {
   const pull = await requestJSON(token, "GET", `/repos/${repo}/pulls/${number}`);
   if (pull.state !== "open") {
     return "closed";
@@ -183,10 +207,10 @@ async function decide(settings, token, repo, number) {
   if (Date.parse(pull.created_at) < Date.parse(settings.since)) {
     return "before-start-date";
   }
-  if (pull.labels.some(label => sameLabel(label.name, settings.label))) {
+  if (pull.labels.some(existing => isAgentLabel(existing.name, settings))) {
     return "already-labeled";
   }
-  if (await hasLabelHistory(token, repo, number, settings.label)) {
+  if (await hasLabelHistory(token, repo, number, settings)) {
     return "label-history";
   }
   if (settings.mode === "dry-run") {
@@ -194,7 +218,7 @@ async function decide(settings, token, repo, number) {
     // tried before anything is changed in the repository.
     return "would-label";
   }
-  await requireLabel(token, repo, settings.label);
+  await requireLabel(token, repo, label);
   const times = await recentLabelTimes();
   if (times.length >= MAX_LABELS_PER_DAY) {
     return "daily-cap";
@@ -212,7 +236,7 @@ async function decide(settings, token, repo, number) {
     return "settings-changed";
   }
   const path = `/repos/${repo}/issues/${number}/labels`;
-  const response = await request(token, "POST", path, { labels: [settings.label] });
+  const response = await request(token, "POST", path, { labels: [label] });
   if (!response.ok) {
     if (response.status >= 400 && response.status < 500) {
       // GitHub refused the request, so the label was not added, and it does
@@ -236,8 +260,9 @@ function isSettled(decision, settings) {
   if (decision === undefined) {
     return false;
   }
-  // A label is never added twice, whatever else changes.
-  if (decision.outcome === "labeled" && sameLabel(decision.label, settings.label)) {
+  // A label is never added twice, whatever else changes, such as the label
+  // that its agent gets.
+  if (decision.outcome === "labeled" && isAgentLabel(decision.label, settings)) {
     return true;
   }
   return decision.fingerprint === fingerprint(settings) &&
@@ -246,8 +271,9 @@ function isSettled(decision, settings) {
 
 // Decide what to do with one pull request that the content script or the
 // poller reported. candidate is {repo, number, agent}, where agent is the
-// name of the agent from the audit log, which is only used in the activity
-// log. The poller adds the fingerprint of the settings that it read the
+// name of the agent from the audit log. It decides which of the agent
+// labels is added, and is otherwise only shown in the activity log. The
+// poller adds the fingerprint of the settings that it read the
 // audit log for. If the settings are not those anymore, nothing is decided,
 // and the outcome is "settings-changed", so that the poller does not take
 // the pull request as handled.
@@ -273,13 +299,16 @@ async function consider(candidate) {
     return previous.outcome;
   }
   const token = await loadToken();
-  const entry = { repo, number, agent: String(candidate.agent ?? ""), mode: settings.mode };
+  const label = settings.prefix + agentLabelName(candidate.agent);
+  const entry = {
+    repo, number, agent: String(candidate.agent ?? ""), label, mode: settings.mode,
+  };
   let outcome;
   try {
     if (settings.mode === "on" && !token) {
       throw new Error("Labeling is on, but no token is stored. Enter one in the options.");
     }
-    outcome = await decide(settings, token, repo, number);
+    outcome = await decide(settings, token, repo, number, label);
   } catch (error) {
     await log({ ...entry, outcome: "error", detail: String(error) });
     throw error;
@@ -290,7 +319,7 @@ async function consider(candidate) {
       [key]: {
         outcome,
         time: Date.now(),
-        label: settings.label,
+        label,
         fingerprint: fingerprint(settings),
       },
     });
@@ -331,7 +360,7 @@ function handleMessage(message, sender, sendResponse) {
 if (typeof module !== "undefined") {
   module.exports = {
     DEFAULT_SETTINGS, LOG_KEY, MAX_LABELS_PER_DAY, SETTINGS_KEY, TIMES_KEY,
-    consider, decisionKey, enqueue, fingerprint, handleMessage, loadSettings,
+    agentLabels, consider, decisionKey, enqueue, fingerprint, handleMessage, loadSettings,
     recentLabelTimes, validateSettings,
   };
 }

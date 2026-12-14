@@ -119,6 +119,28 @@ the audit log can act on them. Those are the pull requests of the `agent`
 kind [below](#classification): the ones opened by an agent driving the
 GitHub CLI, and the ones opened with a token for an OAuth app that is known
 to be an agent's. This is off by default.
+
+The label says which agent it was. It is a prefix, `agent:` unless it is
+changed in the options, and the name of the agent:
+
+| Label               | Names in the audit log                         |
+|---------------------|------------------------------------------------|
+| `agent:antigravity` | `antigravity`                                  |
+| `agent:claude-code` | `claude-code`                                  |
+| `agent:codex`       | `codex`                                        |
+| `agent:copilot`     | `copilot-cli`, `github_copilot_vscode`         |
+| `agent:devin`       | `devin`                                        |
+| `agent:hermes-agent` | `hermes-agent`                                |
+| `agent:instinct`    | none; known by its OAuth app                   |
+| `agent:opencode`    | `opencode`                                     |
+| `agent:pi`          | `pi`                                           |
+| `agent:other`       | everything else                                |
+
+A name in the audit log can have more after a `_`, such as a version. The
+names are in `AGENT_LABEL_NAMES` in `extension/auditlog.js`. A label is only
+ever made from that list, because the name in the audit log is chosen by the
+client and can be any text. A pull request gets one of these labels, and
+none if it has one already.
 [PLAN.md](PLAN.md) describes the policy that this is being built for, why it
 is designed this way, and what is not built yet.
 To set it up, open the extension's options: click "Details" for pr-origin on
@@ -128,13 +150,14 @@ To set it up, open the extension's options: click "Details" for pr-origin on
 |---------|--------------------------------------------------------------------|
 | Off     | Nothing. No requests are made.                                     |
 | Dry run | Makes every check and records what it would label. Changes nothing. |
-| On      | Adds the label.                                                    |
+| On      | Adds the labels.                                                   |
 
 Only the repositories listed in the options are labeled, and only pull
-requests opened on or after the start date. The label must already exist in
-the repository, except for a dry run. A pull request is skipped if it is
-closed or merged, or if the label was ever added to it or removed from it
-before, so a label that a maintainer removes is not added back. At most 25
+requests opened on or after the start date. Every label above must already
+exist in the repository, except for a dry run; the options page lists them.
+A pull request is skipped if it is closed or merged, or if any of these
+labels was ever added to it or removed from it before, so a label that a
+maintainer removes or replaces is not added back. At most 25
 labels are added in any 24 hours. That limit is counted in each browser
 profile, so two owners who both run the extension can add 25 each. The
 options page lists everything that was labeled, skipped, or failed.
@@ -203,4 +226,4 @@ do not contact GitHub or read any real cookies.
 The tests of the extension's labeling run under Node.js, with a mocked
 GitHub API and audit log:
 
-    node --test tests/test_labeler.js tests/test_poller.js tests/test_token.js
+    node --test tests/test_auditlog.js tests/test_labeler.js tests/test_poller.js tests/test_token.js
