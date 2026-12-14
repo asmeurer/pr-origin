@@ -198,6 +198,8 @@ async function recentLabelTimes() {
 //
 //   labeled            the label was added
 //   would-label        the label would have been added, in dry-run mode
+//   not-found          it is not on GitHub anymore. GitHub deletes the pull
+//                      requests of accounts that it removes
 //   before-start-date  it was opened before the start date
 //   already-labeled    it has an agent label, for this agent or another
 //   label-history      an agent label was added to it or removed from it
@@ -213,7 +215,19 @@ async function recentLabelTimes() {
 // token covers. The labels and events are requested as those of an issue,
 // because that is the only form the API has them in.
 async function decide(settings, token, repo, number, label) {
-  const pull = await requestJSON(token, "GET", `/repos/${repo}/pulls/${number}`);
+  const path = `/repos/${repo}/pulls/${number}`;
+  const response = await request(token, "GET", path);
+  if (response.status === 404) {
+    // The audit log keeps the entry of a pull request that was deleted.
+    // GitHub answers the same when the token cannot see the repository,
+    // which must stay an error, so the repository is asked for as well.
+    await requestJSON(token, "GET", `/repos/${repo}`);
+    return "not-found";
+  }
+  if (!response.ok) {
+    throw new Error(`GitHub returned HTTP ${response.status} for GET ${path}.`);
+  }
+  const pull = await response.json();
   if (Date.parse(pull.created_at) < Date.parse(settings.since)) {
     return "before-start-date";
   }
@@ -250,17 +264,17 @@ async function decide(settings, token, repo, number, label) {
     await chrome.storage.local.set({ [TIMES_KEY]: times });
     return "daily-cap";
   }
-  const path = `/repos/${repo}/issues/${number}/labels`;
-  const response = await request(token, "POST", path, { labels: [label] });
-  if (!response.ok) {
-    if (response.status >= 400 && response.status < 500) {
+  const labelsPath = `/repos/${repo}/issues/${number}/labels`;
+  const added = await request(token, "POST", labelsPath, { labels: [label] });
+  if (!added.ok) {
+    if (added.status >= 400 && added.status < 500) {
       // GitHub refused the request, so the label was not added, and it does
       // not count. Otherwise a token that is not allowed to add labels
       // would use up the cap. After any other failure, the label may have
       // been added.
       await chrome.storage.local.set({ [TIMES_KEY]: times });
     }
-    throw new Error(`GitHub returned HTTP ${response.status} for POST ${path}.`);
+    throw new Error(`GitHub returned HTTP ${added.status} for POST ${labelsPath}.`);
   }
   return "labeled";
 }

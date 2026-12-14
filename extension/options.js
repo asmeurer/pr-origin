@@ -11,6 +11,7 @@ const OUTCOME_TEXT = {
   "would-label": "Would add the label",
   // From versions before 0.5.0, which did not label these.
   closed: "Skipped: closed or merged",
+  "not-found": "Skipped: not on GitHub anymore",
   "before-start-date": "Skipped: opened before the start date",
   "already-labeled": "Skipped: already has an agent label",
   "label-history": "Skipped: an agent label was added or removed before",

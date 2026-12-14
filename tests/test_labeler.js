@@ -48,6 +48,9 @@ globalThis.fetch = async (url, options) => {
   if (options.method === "GET" && path === "/repos/sympy/sympy/pulls/7") {
     return github.pull === null ? respond(404, {}) : respond(200, github.pull);
   }
+  if (options.method === "GET" && path === "/repos/sympy/sympy") {
+    return github.repoExists ? respond(200, {}) : respond(404, {});
+  }
   if (options.method === "GET" && path.startsWith("/repos/sympy/sympy/issues/7/events?")) {
     const page = Number(new URL(url).searchParams.get("page"));
     return respond(200, github.eventPages[page - 1] ?? []);
@@ -90,6 +93,7 @@ beforeEach(() => {
     pull: { state: "open", created_at: "2026-12-05T10:00:00Z", labels: [] },
     eventPages: [[]],
     labelExists: true,
+    repoExists: true,
     labelsAsked: [],
     postStatus: 200,
   };
@@ -251,13 +255,6 @@ for (const merged of [false, true]) {
   });
 }
 
-test("fails for a number that is not a pull request", async () => {
-  configure({});
-  github.pull = null;
-  await assert.rejects(labeler.consider(CANDIDATE), /HTTP 404 for GET \/repos\/sympy\/sympy\/pulls\/7/);
-  assert.equal(posts().length, 0);
-});
-
 test("skips pull requests opened before the start date", async () => {
   configure({});
   github.pull.created_at = "2026-11-30T23:59:59Z";
@@ -303,6 +300,26 @@ test("the activity log has the label that a dry run would add", async () => {
   configure({ mode: "dry-run" });
   await labeler.consider({ ...CANDIDATE, agent: "antigravity" });
   assert.equal(storage[labeler.LOG_KEY][0].label, "agent:antigravity");
+});
+
+test("skips a pull request that is not on GitHub anymore", async () => {
+  configure({});
+  github.pull = null;
+  assert.equal(await labeler.consider(CANDIDATE), "not-found");
+  assert.equal(posts().length, 0);
+  assert.equal(storage[labeler.LOG_KEY][0].outcome, "not-found");
+  // The decision is kept, so that it is not asked for again at every check.
+  const asked = requests.length;
+  assert.equal(await labeler.consider(CANDIDATE), "not-found");
+  assert.equal(requests.length, asked);
+});
+
+test("fails when the repository cannot be seen either", async () => {
+  configure({});
+  github.pull = null;
+  github.repoExists = false;
+  await assert.rejects(labeler.consider(CANDIDATE), /HTTP 404 for GET \/repos\/sympy\/sympy\./);
+  assert.equal(storage[labeler.LOG_KEY][0].outcome, "error");
 });
 
 test("lists the labels that have to exist", () => {
