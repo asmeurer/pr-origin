@@ -226,8 +226,9 @@ What has been checked in a real browser:
   add the label".
 - Labeling for real works. On 2026-12-14, with the start date at the start
   of the audit log, which keeps 180 days, and the cap raised to 300, one
-  check labeled all 286 pull requests that agents had opened since
-  2026-06-18, open, closed, and merged, in 11 minutes and without an error:
+  check labeled all 286 pull requests since 2026-06-18 that the audit log
+  shows an agent opened, open, closed, and merged, in 11 minutes and without
+  an error:
   109 `agent:claude-code`, 98 `agent:antigravity`, 23 `agent:codex`, 21
   `agent:opencode`, 14 `agent:copilot`, 7 `agent:instinct`, 5
   `agent:hermes-agent`, 5 `agent:devin`, 3 `agent:pi`, and 1 `agent:other`.
@@ -251,8 +252,11 @@ What has been checked in a real browser:
    The first OAuth app of an agent, 3472212, which is taken to be Instinct,
    is classified as an agent since 2026-12-14. It opened 7 of the 145 pull
    requests of December 8 to 14.
-7. Create the labels, enter a token in the extension, and turn labeling on,
-   with a start date that is the day the policy takes effect.
+7. Done on 2026-12-14: the labels are created, a token is entered, and
+   labeling is on. The pull requests of the past are labeled too, so the
+   day that the policy takes effect has to be a rule in sympy-bot, and not
+   the start date of the labeling. Still to do: set the cap back to 25
+   before sympy-bot acts on the labels.
 
 ## Decisions to make
 
