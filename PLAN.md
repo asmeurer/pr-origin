@@ -202,7 +202,7 @@ In sympy-bot, which are not built:
 | Extension checks the audit log on a timer           | Built, runs when labeling is not off          |
 | Dry run on `sympy/sympy`                            | Running since 2026-12-08                      |
 | Adding a label for real                             | Never done; only tested against a mocked API  |
-| The ten `agent:` labels in `sympy/sympy`            | Not created                                   |
+| The ten `agent:` labels in `sympy/sympy`            | Created on 2026-12-14; on no pull request yet |
 | sympy-bot closes labeled pull requests              | Not built                                     |
 | sympy-bot closes pull requests with a 🤖 title      | Not built                                     |
 | New `AGENTS.md` text                                | Not written                                   |
