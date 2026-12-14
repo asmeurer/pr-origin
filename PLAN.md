@@ -235,9 +235,9 @@ What has been checked in a real browser:
 
 ## Next steps
 
-1. Let the dry run run for some days, and compare what it would have labeled
-   with what a maintainer would have flagged. Count pull requests, not rows:
-   an open pull request is checked and recorded again once a day.
+1. The dry run is done. It ran from 2026-12-08 to 2026-12-14, and labeling
+   is on since then. Still to do: compare the pull requests that were
+   labeled with what a maintainer would have flagged.
 2. Export the audit log again, and compare the pull requests that it shows
    were opened by agents since 2026-11-01 with the ones that have a 🤖
    title. This gives the share of agents that follow `AGENTS.md`, which is
