@@ -26,6 +26,8 @@ const GITHUB_MOBILE_OAUTH_APPS = {
 // it opened in sympy/sympy in December 2026 had commits by "Instinct Agent"
 // and descriptions that said so, and the logo of the app is a letter I. Its
 // user agent is "Go-http-client/2.0".
+//
+// Increase CLASSIFICATION_VERSION in labeler.js when an app is added.
 const AGENT_OAUTH_APPS = {
   3472212: "instinct",
 };
@@ -173,7 +175,8 @@ function summarize(entry) {
 
 // Pull requests opened by these kinds of clients are reported to the
 // background service worker. It adds a label to them on GitHub, if that is
-// turned on in the extension's options. See labeler.js.
+// turned on in the extension's options. See labeler.js, and increase its
+// CLASSIFICATION_VERSION when this or classify() changes what is reported.
 const REPORTED_KINDS = new Set(["agent"]);
 const PR_KEY_RE = /^pr:https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/;
 

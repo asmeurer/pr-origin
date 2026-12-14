@@ -83,9 +83,17 @@ function configuredRepo(settings, repo) {
   return settings.repos.find(name => name.toLowerCase() === repo.toLowerCase());
 }
 
-// Decisions are made again when any of these change.
+// Increase this whenever classify() or REPORTED_KINDS in auditlog.js change
+// which pull requests are reported, such as when an OAuth app is added to
+// AGENT_OAUTH_APPS. The audit log is then read from the start date again,
+// so that pull requests that were passed over before are considered.
+const CLASSIFICATION_VERSION = 2;
+
+// Decisions are made again, and the audit log is read from the start date
+// again, when any of these change.
 function fingerprint(settings) {
-  return JSON.stringify([settings.mode, settings.label, settings.since]);
+  return JSON.stringify(
+    [settings.mode, settings.label, settings.since, CLASSIFICATION_VERSION]);
 }
 
 function sameLabel(a, b) {

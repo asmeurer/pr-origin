@@ -246,6 +246,20 @@ test("a pull request that is read twice is handled once", async () => {
   assert.deepEqual(outcomes(), ["12 would-label"]);
 });
 
+test("starts over from the start date when the classification changed", async () => {
+  configure({});
+  await poller.poll();
+  // A place in the audit log that an earlier version of the classification
+  // kept, with the same settings.
+  const settings = storage[labeler.SETTINGS_KEY];
+  storage[poller.POLL_KEY]["sympy/sympy"].fingerprint =
+    JSON.stringify([settings.mode, settings.label, settings.since]);
+  storage[poller.POLL_KEY]["sympy/sympy"].through = Date.now();
+  searches = [];
+  await poller.poll();
+  assert.ok(searches[0].query.endsWith(`created:>=${SINCE}T00:00:00Z`));
+});
+
 test("starts over from the start date when the settings change", async () => {
   configure({});
   auditPages = [[entry(12, AGENT)]];
