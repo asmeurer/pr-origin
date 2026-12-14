@@ -142,7 +142,8 @@ No single measure is enough, so there are four.
      with a fine-grained token that can only write to the pull requests of
      that repository.
    - The **actor** is sympy-bot. When a label that starts with `agent:` is
-     added, it posts a comment that explains the policy and closes the pull
+     added, other than the two for an unknown agent, for which what it does
+     is not decided, it posts a comment that explains the policy and closes the pull
      request. It needs no new secret, and never sees the audit log. The
      label is also how it knows which agent to name in the comment.
 
@@ -248,7 +249,9 @@ What has been checked in a real browser:
 3. Make the decisions below.
 4. Write the policy and the new `AGENTS.md` text, and discuss them in the
    project.
-5. Add to sympy-bot: closing on a label that starts with `agent:`, and
+5. Add to sympy-bot: closing on a label that starts with `agent:`, except
+   `agent:unknown-cli` and `agent:unknown-api` until it is decided what
+   happens for those, and
    closing on a 🤖 title.
 6. Extend the classification: count the API clients that name themselves as
    agents, and decide which `Agent/` names are reliable enough to act on.

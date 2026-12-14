@@ -36,7 +36,10 @@
 <h2>Label pull requests opened by AI agents</h2>
 <p>
   When the audit log shows that a pull request was opened by an AI agent,
-  add a label to it on GitHub that says which agent. While this is not off,
+  add a label to it on GitHub that says which agent. A pull request that was
+  opened with the GitHub CLI or through the API, where the audit log names no
+  agent, gets an "unknown-cli" or "unknown-api" label. Most of those are
+  opened by agents too, but some by a person. While this is not off,
   the extension checks the audit log for new pull requests every
   <span id="poll-minutes"></span> minutes, as long as Chrome is running and
   signed in to GitHub as an owner of the organization.
