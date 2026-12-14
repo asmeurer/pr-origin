@@ -50,6 +50,7 @@ async function showSettings() {
   fields.prefix.value = settings.prefix;
   fields.since.value = settings.since;
   showLabels();
+  showTokenLink();
   await showTokenState();
 }
 
@@ -112,6 +113,27 @@ async function showPolling() {
   }
   document.getElementById("polling").replaceChildren(...items);
 }
+
+// Point the link for creating a token at GitHub's page for a new
+// fine-grained token, with everything filled in that a link can fill in.
+// The repositories cannot be, and a token is for the repositories of one
+// owner, which is taken from the first repository that is entered.
+function showTokenLink() {
+  const params = new URLSearchParams({
+    name: "pr-origin labeling",
+    description: "For the pr-origin browser extension, which adds a label to " +
+      "the pull requests that were opened by an AI agent.",
+    pull_requests: "write",
+  });
+  const repo = fields.repos.value.split(/\s+/).find(name => REPO_RE.test(name));
+  if (repo) {
+    params.set("target_name", repo.split("/")[0]);
+  }
+  document.getElementById("token-link").href =
+    `https://github.com/settings/personal-access-tokens/new?${params}`;
+}
+
+fields.repos.addEventListener("input", showTokenLink);
 
 // The prefix as it is entered. A space at its end is part of it, as in
 // "agent: ", so only the start is trimmed.

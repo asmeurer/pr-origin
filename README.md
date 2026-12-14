@@ -184,7 +184,10 @@ Labels are added through the GitHub REST API with a token that you enter in
 the options. Use a [fine-grained personal access
 token](https://github.com/settings/personal-access-tokens) that can only
 access the repositories to label, with the "Pull requests" repository
-permission set to "Read and write" and no other permissions. Dry run mode
+permission set to "Read and write" and no other permissions. The options
+page has a link to GitHub's page for a new token that fills in the name, the
+owner of the repositories, and the permission. The repositories have to be
+chosen on that page. Dry run mode
 works without a token on public repositories, within GitHub's limit of 60
 unauthenticated requests per hour, which is about 20 pull requests. The
 token is kept in a database of the extension in the browser profile. The
