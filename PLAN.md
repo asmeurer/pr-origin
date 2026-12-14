@@ -166,7 +166,10 @@ In the extension, which are built:
   would label and changes nothing.
 - Only the listed repositories, and only pull requests opened on or after a
   start date.
-- Closed and merged pull requests are skipped.
+- Closed and merged pull requests are labeled like open ones, since
+  2026-12-14, so that the labels say which agent opened every pull request.
+  sympy-bot has to leave a pull request alone that is already closed or
+  merged when it is labeled.
 - A label is never added twice. A pull request that any `agent:` label was
   ever added to or removed from is skipped, so the label stays off when a
   maintainer removes it or replaces it with another, even when several

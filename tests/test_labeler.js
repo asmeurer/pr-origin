@@ -241,11 +241,12 @@ test("refuses to turn on without a token", async () => {
   assert.deepEqual(logged(), ["error"]);
 });
 
-test("skips closed pull requests", async () => {
+test("labels closed and merged pull requests too", async () => {
   configure({});
   github.pull.state = "closed";
-  assert.equal(await labeler.consider(CANDIDATE), "closed");
-  assert.equal(posts().length, 0);
+  github.pull.merged = true;
+  assert.equal(await labeler.consider(CANDIDATE), "labeled");
+  assert.equal(posts().length, 1);
 });
 
 test("fails for a number that is not a pull request", async () => {

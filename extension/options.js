@@ -9,6 +9,7 @@
 const OUTCOME_TEXT = {
   labeled: "Added the label",
   "would-label": "Would add the label",
+  // From versions before 0.5.0, which did not label these.
   closed: "Skipped: closed or merged",
   "before-start-date": "Skipped: opened before the start date",
   "already-labeled": "Skipped: already has an agent label",

@@ -157,7 +157,8 @@ To set it up, open the extension's options: click "Details" for pr-origin on
 Only the repositories listed in the options are labeled, and only pull
 requests opened on or after the start date. Every label above must already
 exist in the repository, except for a dry run; the options page lists them.
-A pull request is skipped if it is closed or merged, or if any of these
+Closed and merged pull requests are labeled like open ones. A pull request
+is skipped if any of these
 labels was ever added to it or removed from it before, so a label that a
 maintainer removes or replaces is not added back. At most 25
 labels are added in any 24 hours. That limit is counted in each browser

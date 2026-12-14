@@ -98,9 +98,10 @@ function configuredRepo(settings, repo) {
 
 // Increase this whenever classify() or REPORTED_KINDS in auditlog.js change
 // which pull requests are reported, such as when an OAuth app is added to
-// AGENT_OAUTH_APPS. The audit log is then read from the start date again,
-// so that pull requests that were passed over before are considered.
-const CLASSIFICATION_VERSION = 3;
+// AGENT_OAUTH_APPS, and whenever decide() changes which of them are labeled.
+// The audit log is then read from the start date again, so that pull
+// requests that were passed over before are considered.
+const CLASSIFICATION_VERSION = 4;
 
 // Decisions are made again, and the audit log is read from the start date
 // again, when any of these change.
@@ -188,7 +189,6 @@ async function recentLabelTimes() {
 //
 //   labeled            the label was added
 //   would-label        the label would have been added, in dry-run mode
-//   closed             the pull request is closed or merged
 //   before-start-date  it was opened before the start date
 //   already-labeled    it has an agent label, for this agent or another
 //   label-history      an agent label was added to it or removed from it
@@ -196,14 +196,14 @@ async function recentLabelTimes() {
 //   daily-cap          MAX_LABELS_PER_DAY labels were added in the last day
 //   settings-changed   the settings were changed while it was being checked
 //
+// A pull request that is closed or merged is labeled like an open one, so
+// that the labels say which agent opened every pull request.
+//
 // Every request is one that the "Pull requests" permission of a fine-grained
 // token covers. The labels and events are requested as those of an issue,
 // because that is the only form the API has them in.
 async function decide(settings, token, repo, number, label) {
   const pull = await requestJSON(token, "GET", `/repos/${repo}/pulls/${number}`);
-  if (pull.state !== "open") {
-    return "closed";
-  }
   if (Date.parse(pull.created_at) < Date.parse(settings.since)) {
     return "before-start-date";
   }
