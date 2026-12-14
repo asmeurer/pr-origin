@@ -203,11 +203,11 @@ In sympy-bot, which are not built:
 | Part                                                | State                                         |
 |-----------------------------------------------------|-----------------------------------------------|
 | Looking up and showing how a pull request was opened | Built: `pr_origin.py` and the extension       |
-| Extension adds the label                            | Built, off by default                         |
+| Extension adds the label                            | Built; on for `sympy/sympy` since 2026-12-14  |
 | Extension checks the audit log on a timer           | Built, runs when labeling is not off          |
-| Dry run on `sympy/sympy`                            | Running since 2026-12-08                      |
-| Adding a label for real                             | Never done; only tested against a mocked API  |
-| The ten `agent:` labels in `sympy/sympy`            | Created on 2026-12-14; on no pull request yet |
+| Dry run on `sympy/sympy`                            | Ran from 2026-12-08 to 2026-12-14             |
+| Adding a label for real                             | Done: 286 pull requests on 2026-12-14         |
+| The ten `agent:` labels in `sympy/sympy`            | Created on 2026-12-14                         |
 | sympy-bot closes labeled pull requests              | Not built                                     |
 | sympy-bot closes pull requests with a 🤖 title      | Not built                                     |
 | New `AGENTS.md` text                                | Not written                                   |
@@ -224,6 +224,13 @@ What has been checked in a real browser:
   to the audit log.
 - The dry run finds agent-opened pull requests and records them as "Would
   add the label".
+- Labeling for real works. On 2026-12-14, with the start date at the start
+  of the audit log, which keeps 180 days, and the cap raised to 300, one
+  check labeled all 286 pull requests that agents had opened since
+  2026-06-18, open, closed, and merged, in 11 minutes and without an error:
+  109 `agent:claude-code`, 98 `agent:antigravity`, 23 `agent:codex`, 21
+  `agent:opencode`, 14 `agent:copilot`, 7 `agent:instinct`, 5
+  `agent:hermes-agent`, 5 `agent:devin`, 3 `agent:pi`, and 1 `agent:other`.
 
 ## Next steps
 
