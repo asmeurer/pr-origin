@@ -140,7 +140,8 @@ A name in the audit log can have more after a `_`, such as a version. The
 names are in `AGENT_LABEL_NAMES` in `extension/auditlog.js`. A label is only
 ever made from that list, because the name in the audit log is chosen by the
 client and can be any text. A pull request gets one of these labels, and
-none if it has one already.
+none if it has one already. Labels with another prefix are other labels, so
+after the prefix is changed, the ones that were added before do not count.
 [PLAN.md](PLAN.md) describes the policy that this is being built for, why it
 is designed this way, and what is not built yet.
 To set it up, open the extension's options: click "Details" for pr-origin on
