@@ -138,11 +138,27 @@ ANDROID_USER_AGENT = "GitHub/1.269.0 (com.github.android; build:939; Android 16;
       "oauth_application_id": "1079828"}, "mobile"),
     ({"user_agent": ANDROID_USER_AGENT, "programmatic_access_type": "OAuth access token",
       "oauth_application_id": 1119845}, "mobile"),
+    # An agent that uses the API with a token for its own OAuth app.
+    ({"user_agent": "Go-http-client/2.0", "programmatic_access_type": "OAuth access token",
+      "oauth_application_id": "3472212"}, "agent"),
+    ({"user_agent": "Go-http-client/2.0", "programmatic_access_type": "OAuth access token",
+      "oauth_application_id": 3472212}, "agent"),
+    # The same user agent with a token for some other app is not one.
+    ({"user_agent": "Go-http-client/2.0", "programmatic_access_type": "OAuth access token",
+      "oauth_application_id": "999"}, "api"),
     # A script can send the mobile app's user agent, but not use its token.
     ({"user_agent": IOS_USER_AGENT, "programmatic_access_type": "Personal access token (classic)"}, "api"),
 ])
 def test_classify(entry, kind):
     assert pr_origin.classify(entry)[0] == kind
+
+
+def test_agent_oauth_app_is_named():
+    entry = {"user_agent": "Go-http-client/2.0", "programmatic_access_type": "OAuth access token",
+             "oauth_application_id": "3472212"}
+    assert pr_origin.classify(entry) == ("agent", 'AI agent "instinct" using its OAuth app')
+    assert pr_origin.describe_auth(entry) == (
+        "OAuth access token (OAuth app 3472212 of the agent instinct)")
 
 
 def test_mobile_app_is_not_reported_as_api(capsys):

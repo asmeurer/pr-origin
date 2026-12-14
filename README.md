@@ -171,7 +171,7 @@ browser's GitHub session is still only used to read the audit log.
 | `browser` | Browser user agent with a normal web session                            |
 | `mobile`  | GitHub mobile app for iOS or Android, using a token for its OAuth app   |
 | `gh-cli`  | GitHub CLI                                                              |
-| `agent`   | GitHub CLI run by an AI agent (the user agent has an `Agent/...` suffix) |
+| `agent`   | AI agent: the GitHub CLI run by one (the user agent has an `Agent/...` suffix), or a token for an OAuth app that is known to be an agent's |
 | `api`     | Any other token-authenticated or non-browser client                     |
 | `bot`     | Bot account such as Dependabot                                          |
 
@@ -183,6 +183,12 @@ mobile app user agent with a token that is not for the mobile app.
 The `Agent/...` suffix comes from the GitHub CLI itself, which detects agents
 such as Claude Code, Codex, and OpenCode from their environment variables and
 appends the agent name to its user agent.
+
+Some agents use the API with a token for their own OAuth app instead of the
+GitHub CLI. The audit log has the ID of the app, which comes from the token
+and so cannot be chosen by the client, but not its name. The apps that are
+known to belong to agents are listed in `AGENT_OAUTH_APPS`, in `pr_origin.py`
+and in `extension/auditlog.js`.
 
 ## Tests
 

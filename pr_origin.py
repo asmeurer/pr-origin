@@ -59,6 +59,17 @@ GITHUB_MOBILE_OAUTH_APPS = {
     "1079828": "GitHub Mobile for iOS",
     "1119845": "GitHub Mobile for Android",
 }
+# OAuth apps that AI agents use the API with, and the names of the agents.
+# The app is known from the token, so unlike a user agent, a client cannot
+# choose it. The audit log only has the ID of an app, not its name.
+#
+# 3472212 is taken to be the Instinct agent. Most of the pull requests that
+# it opened in sympy/sympy in December 2026 had commits by "Instinct Agent"
+# and descriptions that said so, and the logo of the app is a letter I. Its
+# user agent is "Go-http-client/2.0".
+AGENT_OAUTH_APPS = {
+    "3472212": "instinct",
+}
 RESULTS_MARKER = "Filter audit logs"
 
 PR_URL_RE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/pull/(\d+)")
@@ -100,6 +111,9 @@ def classify(entry):
     agent = AGENT_RE.search(user_agent)
     if agent:
         return "agent", f'AI agent "{agent.group(1)}" driving the GitHub CLI'
+    agent_app = AGENT_OAUTH_APPS.get(str(entry.get("oauth_application_id")))
+    if agent_app:
+        return "agent", f'AI agent "{agent_app}" using its OAuth app'
     if user_agent.startswith("GitHub CLI"):
         return "gh-cli", "GitHub CLI"
     mobile_app = GITHUB_MOBILE_OAUTH_APPS.get(str(entry.get("oauth_application_id")))
@@ -123,6 +137,8 @@ def describe_auth(entry):
         return f"{access_type} (GitHub CLI OAuth app)"
     if str(app_id) in GITHUB_MOBILE_OAUTH_APPS:
         return f"{access_type} ({GITHUB_MOBILE_OAUTH_APPS[str(app_id)]} OAuth app)"
+    if str(app_id) in AGENT_OAUTH_APPS:
+        return f"{access_type} (OAuth app {app_id} of the agent {AGENT_OAUTH_APPS[str(app_id)]})"
     return f"{access_type} (OAuth app {app_id})"
 
 

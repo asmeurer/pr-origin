@@ -18,6 +18,17 @@ const GITHUB_MOBILE_OAUTH_APPS = {
   1079828: "GitHub Mobile for iOS",
   1119845: "GitHub Mobile for Android",
 };
+// OAuth apps that AI agents use the API with, and the names of the agents.
+// The app is known from the token, so unlike a user agent, a client cannot
+// choose it. The audit log only has the ID of an app, not its name.
+//
+// 3472212 is taken to be the Instinct agent. Most of the pull requests that
+// it opened in sympy/sympy in December 2026 had commits by "Instinct Agent"
+// and descriptions that said so, and the logo of the app is a letter I. Its
+// user agent is "Go-http-client/2.0".
+const AGENT_OAUTH_APPS = {
+  3472212: "instinct",
+};
 const RESULTS_MARKER = "Filter audit logs";
 const PR_URL_RE = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/;
 
@@ -99,10 +110,13 @@ function classify(entry) {
   if (agent) {
     return ["agent", `AI agent "${agent[1]}" driving the GitHub CLI`];
   }
+  const appId = entry.oauth_application_id;
+  if (Object.hasOwn(AGENT_OAUTH_APPS, appId)) {
+    return ["agent", `AI agent "${AGENT_OAUTH_APPS[appId]}" using its OAuth app`];
+  }
   if (userAgent.startsWith("GitHub CLI")) {
     return ["gh-cli", "GitHub CLI"];
   }
-  const appId = entry.oauth_application_id;
   if (Object.hasOwn(GITHUB_MOBILE_OAUTH_APPS, appId)) {
     return ["mobile", GITHUB_MOBILE_OAUTH_APPS[appId]];
   }
@@ -130,7 +144,20 @@ function describeAuth(entry) {
   if (Object.hasOwn(GITHUB_MOBILE_OAUTH_APPS, appId)) {
     return `${accessType} (${GITHUB_MOBILE_OAUTH_APPS[appId]} OAuth app)`;
   }
+  if (Object.hasOwn(AGENT_OAUTH_APPS, appId)) {
+    return `${accessType} (OAuth app ${appId} of the agent ${AGENT_OAUTH_APPS[appId]})`;
+  }
   return `${accessType} (OAuth app ${appId})`;
+}
+
+// The name of the agent that an audit log entry is from, or null.
+function agentName(entry) {
+  const agent = AGENT_RE.exec(entry.user_agent || "");
+  if (agent) {
+    return agent[1];
+  }
+  const appId = entry.oauth_application_id;
+  return Object.hasOwn(AGENT_OAUTH_APPS, appId) ? AGENT_OAUTH_APPS[appId] : null;
 }
 
 function summarize(entry) {
@@ -138,7 +165,7 @@ function summarize(entry) {
   return {
     kind,
     description,
-    agent: AGENT_RE.exec(entry.user_agent || "")?.[1] ?? null,
+    agent: agentName(entry),
     auth: describeAuth(entry),
     userAgent: entry.user_agent,
   };

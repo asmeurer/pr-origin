@@ -195,6 +195,18 @@ test("reads the audit log from the start date and reports the agents", async () 
   assert.equal(badge, "");
 });
 
+test("reports an agent that is known by its OAuth app", async () => {
+  configure({});
+  const viaApp = id => ({
+    ...entry(id === "3472212" ? 12 : 11, "Go-http-client/2.0"), oauth_application_id: id,
+  });
+  // The same user agent with a token for another app is not reported.
+  auditPages = [[viaApp("3472212"), viaApp("999")]];
+  await poller.poll();
+  assert.deepEqual(outcomes(), ["12 would-label"]);
+  assert.equal(storage[labeler.LOG_KEY][0].agent, "instinct");
+});
+
 test("closes the audit log reader when it is done", async () => {
   configure({});
   await poller.poll();

@@ -224,6 +224,9 @@ What has been checked in a real browser:
 5. Add to sympy-bot: closing on the label, and closing on a 🤖 title.
 6. Extend the classification: count the API clients that name themselves as
    agents, and decide which `Agent/` names are reliable enough to act on.
+   The first OAuth app of an agent, 3472212, which is taken to be Instinct,
+   is classified as an agent since 2026-12-14. It opened 7 of the 145 pull
+   requests of December 8 to 14.
 7. Create the label, enter a token in the extension, and turn labeling on,
    with a start date that is the day the policy takes effect.
 
