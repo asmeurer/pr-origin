@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "pr-origin",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Label GitHub pull requests, reviews, and review comments with the client that created them, read from the organization audit log.",
   "permissions": ["alarms", "offscreen", "storage", "unlimitedStorage"],
   "host_permissions": ["https://github.com/*", "https://api.github.com/repos/*"],

@@ -104,7 +104,7 @@ async function showPolling() {
       }
     } else {
       item.append(`${repo}: checked at ${when}. Read ${status.seen} audit log ` +
-        `entries, ${status.reported} of them for pull requests that get a label.` +
+        `entries, ${status.reported} of them for pull requests that were considered for a label.` +
         (STOPPED_NOTES[status.stopped] ?? ""));
     }
     items.push(item);
