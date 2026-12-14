@@ -417,6 +417,19 @@ test("the daily cap is the one in the options", async () => {
   assert.equal(posts().length, 3);
 });
 
+test("does not add the label if the cap is lowered while it is checking", async () => {
+  configure({ cap: 100 });
+  storage[labeler.TIMES_KEY] = Array.from({ length: 25 }, () => Date.now() - 60 * 1000);
+  github.onRequest = (method, path) => {
+    if (path.includes("/labels/")) {
+      configure({ cap: 25 });
+    }
+  };
+  assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
+  assert.equal(posts().length, 0);
+  assert.equal((await labeler.recentLabelTimes()).length, 25);
+});
+
 test("settings from before the cap was one have the default cap", async () => {
   configure({});
   assert.equal("cap" in storage[labeler.SETTINGS_KEY], false);

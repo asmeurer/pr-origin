@@ -243,6 +243,11 @@ async function decide(settings, token, repo, number, label) {
     await chrome.storage.local.set({ [TIMES_KEY]: times });
     return "settings-changed";
   }
+  // The cap can have been lowered too. It is not part of the fingerprint.
+  if (!(times.length < current.cap)) {
+    await chrome.storage.local.set({ [TIMES_KEY]: times });
+    return "daily-cap";
+  }
   const path = `/repos/${repo}/issues/${number}/labels`;
   const response = await request(token, "POST", path, { labels: [label] });
   if (!response.ok) {
