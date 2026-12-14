@@ -35,6 +35,12 @@ const LOG_KEY = "labelingLog";
 // cleared in the options.
 const TIMES_KEY = "labelingTimes";
 const MODES = ["off", "dry-run", "on"];
+// The most labels added in any 24 hours, unless the options say otherwise.
+// The cap limits the damage if the classification or the audit log page
+// ever goes wrong. It is meant to be raised for a while to label the pull
+// requests of the past. It is counted in this browser profile only. Another
+// owner who runs the extension has their own count.
+const DEFAULT_CAP = 25;
 const DEFAULT_SETTINGS = {
   mode: "off",
   // What the labels start with. The rest is the name of the agent.
@@ -43,16 +49,13 @@ const DEFAULT_SETTINGS = {
   repos: [],
   // "YYYY-MM-DD". Pull requests opened before this day (UTC) are ignored.
   since: "",
+  // The most labels added in any 24 hours.
+  cap: DEFAULT_CAP,
 };
 const LABEL_DAY = 24 * 60 * 60 * 1000;
 // A decision other than adding the label is made again after this long, in
 // case the pull request changed.
 const RECHECK = LABEL_DAY;
-// The most labels added in any 24 hours. This limits the damage if the
-// classification or the audit log page ever goes wrong. It is counted in
-// this browser profile only. Another owner who runs the extension has their
-// own count.
-const MAX_LABELS_PER_DAY = 25;
 const MAX_LOG_ENTRIES = 300;
 const EVENTS_PER_PAGE = 100;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -82,6 +85,9 @@ function validateSettings(settings) {
       throw new Error(`${JSON.stringify(repo)} is not an OWNER/REPO name.`);
     }
   }
+  if (!Number.isSafeInteger(settings.cap) || settings.cap < 1) {
+    throw new Error("The most labels in 24 hours has to be a whole number, at least 1.");
+  }
   if (settings.since && (!SINCE_RE.test(settings.since) || Number.isNaN(Date.parse(settings.since)))) {
     throw new Error(`${JSON.stringify(settings.since)} is not a YYYY-MM-DD date.`);
   }
@@ -104,7 +110,8 @@ function configuredRepo(settings, repo) {
 const CLASSIFICATION_VERSION = 4;
 
 // Decisions are made again, and the audit log is read from the start date
-// again, when any of these change.
+// again, when any of these change. The cap is not one of them. It only
+// changes when a pull request is labeled.
 function fingerprint(settings) {
   return JSON.stringify(
     [settings.mode, settings.prefix, settings.since, CLASSIFICATION_VERSION]);
@@ -193,7 +200,8 @@ async function recentLabelTimes() {
 //   already-labeled    it has an agent label, for this agent or another
 //   label-history      an agent label was added to it or removed from it
 //                      before
-//   daily-cap          MAX_LABELS_PER_DAY labels were added in the last day
+//   daily-cap          as many labels as the cap in the options allows were
+//                      added in the last day
 //   settings-changed   the settings were changed while it was being checked
 //
 // A pull request that is closed or merged is labeled like an open one, so
@@ -220,7 +228,7 @@ async function decide(settings, token, repo, number, label) {
   }
   await requireLabel(token, repo, label);
   const times = await recentLabelTimes();
-  if (times.length >= MAX_LABELS_PER_DAY) {
+  if (times.length >= settings.cap) {
     return "daily-cap";
   }
   // The time is recorded first, so that a label can never be added without
@@ -359,7 +367,7 @@ function handleMessage(message, sender, sendResponse) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    DEFAULT_SETTINGS, LOG_KEY, MAX_LABELS_PER_DAY, SETTINGS_KEY, TIMES_KEY,
+    DEFAULT_CAP, DEFAULT_SETTINGS, LOG_KEY, SETTINGS_KEY, TIMES_KEY,
     agentLabels, consider, decisionKey, enqueue, fingerprint, handleMessage, loadSettings,
     recentLabelTimes, validateSettings,
   };

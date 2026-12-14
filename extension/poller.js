@@ -217,7 +217,7 @@ async function pollAll() {
     await showProblem(null);
     return "off";
   }
-  if (settings.mode === "on" && (await recentLabelTimes()).length >= MAX_LABELS_PER_DAY) {
+  if (settings.mode === "on" && (await recentLabelTimes()).length >= settings.cap) {
     // Nothing can be labeled until the daily cap allows it, and a check
     // that is held back by the cap reads the same part of the audit log
     // again every time. So wait instead.
@@ -236,7 +236,7 @@ async function pollAll() {
       // The repository before this one may have used the last of the cap
       // without being held back by it.
       stopped ||= settings.mode === "on" &&
-        (await recentLabelTimes()).length >= MAX_LABELS_PER_DAY;
+        (await recentLabelTimes()).length >= settings.cap;
       if (stopped) {
         // Nothing more can be labeled in this check, or the settings are
         // not the ones that it started with anymore. This repository keeps

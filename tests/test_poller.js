@@ -326,7 +326,7 @@ test("stores what it read for the content script", async () => {
 
 test("does not move on while the daily cap holds pull requests back", async () => {
   configure({ mode: "on" });
-  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY - 1 },
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.DEFAULT_CAP - 1 },
     () => Date.now() - 60 * 1000);
   auditPages = [[entry(14, AGENT), entry(13, AGENT), entry(12, AGENT)]];
   await poller.poll();
@@ -347,9 +347,24 @@ test("does not move on while the daily cap holds pull requests back", async () =
   assert.notEqual(status().through, null);
 });
 
+test("goes on after the daily cap is raised in the options", async () => {
+  configure({ mode: "on", cap: 1 });
+  auditPages = [[entry(14, AGENT), entry(13, AGENT), entry(12, AGENT)]];
+  await poller.poll();
+  assert.deepEqual(outcomes(), ["12 labeled", "13 daily-cap"]);
+  // While the cap is reached, the audit log is not read.
+  searches = [];
+  await poller.poll();
+  assert.deepEqual(searches, []);
+  configure({ mode: "on", cap: 100 });
+  await poller.poll();
+  assert.deepEqual(outcomes(), ["12 labeled", "13 daily-cap", "13 labeled", "14 labeled"]);
+  assert.equal(status().stopped, null);
+});
+
 test("does not read the audit log while the daily cap is reached", async () => {
   configure({ mode: "on" });
-  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.DEFAULT_CAP },
     () => Date.now() - 60 * 1000);
   await poller.poll();
   assert.deepEqual(searches, []);
@@ -436,7 +451,7 @@ test("the Check now message answers when the check is done", async () => {
 
 test("the Check now message says when the daily cap kept it from checking", async () => {
   configure({ mode: "on" });
-  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.DEFAULT_CAP },
     () => Date.now() - 60 * 1000);
   const response = await new Promise(resolve => {
     poller.handlePollMessage({ type: "pr-origin-poll" }, { id: "extension-id" }, resolve);
@@ -564,7 +579,7 @@ for (const mode of ["off", "dry-run"]) {
 
 test("a repository that uses the last of the daily cap does not go first again", async () => {
   configure({ mode: "on", repos: ["sympy/sympy", "sympy/live"] });
-  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY - 1 },
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.DEFAULT_CAP - 1 },
     () => Date.now() - 60 * 1000);
   auditFor = query => query.includes("repo:sympy/sympy ")
     ? [[entry(12, AGENT)]]
@@ -595,7 +610,7 @@ test("labels before it stores what it read, which labeling does not depend on", 
 
 test("a repository that reaches the daily cap does not keep the others waiting", async () => {
   configure({ mode: "on", repos: ["sympy/sympy", "sympy/live"] });
-  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY - 1 },
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.DEFAULT_CAP - 1 },
     () => Date.now() - 60 * 1000);
   auditFor = query => query.includes("repo:sympy/sympy ")
     ? [[entry(13, AGENT), entry(12, AGENT)]]

@@ -14,7 +14,7 @@ const OUTCOME_TEXT = {
   "before-start-date": "Skipped: opened before the start date",
   "already-labeled": "Skipped: already has an agent label",
   "label-history": "Skipped: an agent label was added or removed before",
-  "daily-cap": `Skipped: ${MAX_LABELS_PER_DAY} labels were added in the last day`,
+  "daily-cap": "Skipped: the most labels for 24 hours were already added",
   "settings-changed": "Skipped: the settings changed while it was being checked",
   error: "Failed",
 };
@@ -28,7 +28,8 @@ const STOPPED_NOTES = {
 
 const form = document.getElementById("settings");
 const fields = Object.fromEntries(
-  ["mode", "repos", "prefix", "since", "token"].map(id => [id, document.getElementById(id)]));
+  ["mode", "repos", "prefix", "cap", "since", "token"].map(
+    id => [id, document.getElementById(id)]));
 // The outcomes that are shown with the label that they are about.
 const LABEL_OUTCOMES = new Set(["labeled", "would-label"]);
 const statusLine = document.getElementById("status");
@@ -49,6 +50,7 @@ async function showSettings() {
   fields.mode.value = settings.mode;
   fields.repos.value = settings.repos.join("\n");
   fields.prefix.value = settings.prefix;
+  fields.cap.value = settings.cap;
   fields.since.value = settings.since;
   showLabels();
   showTokenLink();
@@ -156,6 +158,8 @@ form.addEventListener("submit", async event => {
     mode: fields.mode.value,
     repos: fields.repos.value.split(/\s+/).filter(Boolean),
     prefix: enteredPrefix(),
+    // Anything that is not a whole number is refused by validateSettings().
+    cap: fields.cap.value.trim() === "" ? NaN : Number(fields.cap.value),
     since: fields.since.value,
   };
   const token = fields.token.value.trim();
@@ -214,8 +218,8 @@ document.getElementById("poll-now").addEventListener("click", async () => {
   if (response.error) {
     pollStatus.textContent = "The check failed.";
   } else if (response.outcome === "capped") {
-    pollStatus.textContent = `Not checked: ${MAX_LABELS_PER_DAY} labels were added ` +
-      "in the last day, so nothing can be labeled yet.";
+    pollStatus.textContent = "Not checked: the most labels for 24 hours were " +
+      "already added, so nothing can be labeled yet.";
   } else {
     pollStatus.textContent = "Checked.";
   }

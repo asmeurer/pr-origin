@@ -174,9 +174,11 @@ In the extension, which are built:
   ever added to or removed from is skipped, so the label stays off when a
   maintainer removes it or replaces it with another, even when several
   owners run the extension, and when the label for its agent changes.
-- At most 25 labels in any 24 hours. This is counted in each browser
-  profile, so it does not limit several owners together. The limit in
-  sympy-bot, below, is the one that covers everyone.
+- At most 25 labels in any 24 hours. The number is a setting, so that it
+  can be raised for a while to label the pull requests of the past, and it
+  should be back at a low number before sympy-bot acts on the labels. It is
+  counted in each browser profile, so it does not limit several owners
+  together. The limit in sympy-bot, below, is the one that covers everyone.
 - A label is not added if labeling was turned off, or its settings were
   changed, while the pull request was being checked. The last check is
   right before the request that adds the label, so turning labeling off

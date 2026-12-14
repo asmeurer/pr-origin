@@ -160,10 +160,13 @@ exist in the repository, except for a dry run; the options page lists them.
 Closed and merged pull requests are labeled like open ones. A pull request
 is skipped if any of these
 labels was ever added to it or removed from it before, so a label that a
-maintainer removes or replaces is not added back. At most 25
-labels are added in any 24 hours. That limit is counted in each browser
-profile, so two owners who both run the extension can add 25 each. The
-options page lists everything that was labeled, skipped, or failed.
+maintainer removes or replaces is not added back. At most 25 labels are
+added in any 24 hours, unless that number is changed in the options. The
+limit is there in case the classification or the audit log page ever goes
+wrong, and can be raised for a while to label the pull requests of the past.
+It is counted in each browser profile, so two owners who both run the
+extension can each add that many. The options page lists everything that was
+labeled, skipped, or failed.
 
 While labeling is not off, the extension checks the audit log for new pull
 requests every 10 minutes, whether or not a GitHub page is open. It reads

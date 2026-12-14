@@ -380,7 +380,7 @@ test("a dry run does not need the label to exist", async () => {
 test("stops at the daily cap, and tries again later", async () => {
   configure({});
   const now = Date.now();
-  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.DEFAULT_CAP },
     () => now - 60 * 1000);
   assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
   assert.equal(posts().length, 0);
@@ -392,18 +392,48 @@ test("stops at the daily cap, and tries again later", async () => {
 
 test("the daily cap counts the labels that were added", async () => {
   configure({});
-  for (let added = 0; added < labeler.MAX_LABELS_PER_DAY; added++) {
+  for (let added = 0; added < labeler.DEFAULT_CAP; added++) {
     delete storage[labeler.decisionKey("sympy/sympy", 7)];
     assert.equal(await labeler.consider(CANDIDATE), "labeled");
   }
   delete storage[labeler.decisionKey("sympy/sympy", 7)];
   assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
-  assert.equal(posts().length, labeler.MAX_LABELS_PER_DAY);
+  assert.equal(posts().length, labeler.DEFAULT_CAP);
+});
+
+test("the daily cap is the one in the options", async () => {
+  configure({ cap: 2 });
+  for (let added = 0; added < 2; added++) {
+    delete storage[labeler.decisionKey("sympy/sympy", 7)];
+    assert.equal(await labeler.consider(CANDIDATE), "labeled");
+  }
+  delete storage[labeler.decisionKey("sympy/sympy", 7)];
+  assert.equal(await labeler.consider(CANDIDATE), "daily-cap");
+  // Raising it lets the next label through, without starting over.
+  const print = labeler.fingerprint(storage[labeler.SETTINGS_KEY]);
+  configure({ cap: 300 });
+  assert.equal(labeler.fingerprint(storage[labeler.SETTINGS_KEY]), print);
+  assert.equal(await labeler.consider(CANDIDATE), "labeled");
+  assert.equal(posts().length, 3);
+});
+
+test("settings from before the cap was one have the default cap", async () => {
+  configure({});
+  assert.equal("cap" in storage[labeler.SETTINGS_KEY], false);
+  assert.equal((await labeler.loadSettings()).cap, 25);
+});
+
+test("the cap has to be a whole number, at least 1", async () => {
+  for (const cap of [0, -1, 1.5, NaN, Infinity, "25", null]) {
+    configure({ cap });
+    await assert.rejects(labeler.consider(CANDIDATE), /whole number/, String(cap));
+  }
+  assert.deepEqual(requests, []);
 });
 
 test("the daily cap survives the activity log being trimmed or cleared", async () => {
   configure({});
-  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.MAX_LABELS_PER_DAY },
+  storage[labeler.TIMES_KEY] = Array.from({ length: labeler.DEFAULT_CAP },
     () => Date.now() - 60 * 1000);
   // Each report while the cap is reached adds an entry to the activity log.
   for (let report = 0; report < 310; report++) {
